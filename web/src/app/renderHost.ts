@@ -28,7 +28,9 @@ import type { RenderViewReader } from '../game/renderView';
 import { peekSkillsRuntime } from '../game/combat/skills';
 import { fxRuntime } from '../game/fx';
 import { createMotionLookup, type MotionLookup } from '../game/motionLookup';
-import { defineOptionsStore } from '../features/options';
+import { defineOptionsStore, effectiveHidePets } from '../features/options';
+// ---- render-env (doc 41 §19, task render-env)
+import { navigatorOf } from '../features/navigator/module';
 import { worldRuntime } from '../game/world/runtime';
 import type {
   createManagerModelProvider,
@@ -40,7 +42,6 @@ import type {
   WorldRenderer,
 } from '../render';
 import type { TextureNotFoundError } from '../render/gl/textures';
-import type { RenderOptions, tierPreset } from '../render/quality';
 import type { CameraState, GaugeState, Vec3LH, WorldRenderDesc } from '../render/types';
 import type { createManagerPorts } from '../render/world/managerPorts';
 import type { DecorSink } from '../render/objects/decor';
@@ -49,18 +50,30 @@ import { FUEL_GAUGE_MAX, flightOf } from '../game/flight';
 import { OBJSTAF as STAF } from '../game/world/constants';
 import type { createWorldRegistry } from '../render/world/ports';
 import { Prio } from '../workers/priority';
-import { explicitTier } from './capabilities';
 import type { ClientContext } from './context';
 import { qaCamera } from './qaHooks';
 import { createOverlayHost, type OverlayChunk, type OverlayHost } from './overlayHost';
 import { createSkillFxHost } from './skillFxHost';
+// ---- render-tiers (task render-tiers, WP-REND-35)
+import { installRenderQuality } from './renderQuality';
+
+// ---- render-env (doc 41 §19, task render-env)
+/** The destination of the navigator as the 3-D arrow wants it (`null` = none); the renderer decides by the world id whether the arrow shows. */
+export function questArrowState(
+  nav:
+    | { readonly destination: { get(): { x: number; z: number; fromNpc: boolean } | null } }
+    | undefined,
+  worldId: number,
+): { x: number; z: number; fromNpc: boolean; worldId: number } | null {
+  const dest = nav?.destination.get() ?? null;
+  return dest ? { x: dest.x, z: dest.z, fromNpc: dest.fromNpc, worldId } : null;
+}
 
 /** What the host needs of the lazily imported render modules (a test seam: the default is the real chunk). */
 export interface RenderChunk extends OverlayChunk {
   readonly WorldRenderer: typeof WorldRenderer;
   readonly createPoolTextureLoader: typeof createPoolTextureLoader;
   readonly installRenderProbe: typeof installRenderProbe;
-  readonly tierPreset: typeof tierPreset;
   readonly createManagerPorts: typeof createManagerPorts;
   readonly createWorldRegistry: typeof createWorldRegistry;
   readonly TextureNotFoundError: typeof TextureNotFoundError;
@@ -99,9 +112,8 @@ export interface RenderHost {
 }
 
 async function loadRenderChunk(): Promise<RenderChunk> {
-  const [render, quality, managerPorts, ports, textures] = await Promise.all([
+  const [render, managerPorts, ports, textures] = await Promise.all([
     import('../render'),
-    import('../render/quality'),
     import('../render/world/managerPorts'),
     import('../render/world/ports'),
     import('../render/gl/textures'),
@@ -110,7 +122,6 @@ async function loadRenderChunk(): Promise<RenderChunk> {
     WorldRenderer: render.WorldRenderer,
     createPoolTextureLoader: render.createPoolTextureLoader,
     installRenderProbe: render.installRenderProbe,
-    tierPreset: quality.tierPreset,
     createManagerPorts: managerPorts.createManagerPorts,
     createWorldRegistry: ports.createWorldRegistry,
     TextureNotFoundError: textures.TextureNotFoundError,
@@ -219,6 +230,8 @@ function rideAssets(
 }
 
 export function installRenderHost(ctx: ClientContext, options: RenderHostOptions = {}): RenderHost {
+  // ---- render-tiers (WP-REND-35): the options store -> renderer wiring and the recommendations
+  const quality = installRenderQuality(ctx, defineOptionsStore(ctx.stores.registry));
   const loadChunk = options.loadChunk ?? loadRenderChunk;
   const canvas = options.canvas ?? createCanvas(options.before);
   let chunk: RenderChunk | null = null;
@@ -233,7 +246,6 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
   const life = { disposed: false };
   const isDisposed = (): boolean => life.disposed;
   let removeResize: (() => void) | null = null;
-  let removeOptions: (() => void) | null = null;
   const outPos: [number, number, number] = [0, 0, 0];
 
   const fetchTexture = async (
@@ -317,8 +329,8 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
   const attachSfx = async (c: RenderChunk, r: WorldRenderer): Promise<void> => {
     skillFx.reset();
     // the option "hide pets" also silences the spawn effect of a pet (`g_Option.m_OffPets`)
-    const options = defineOptionsStore(ctx.stores.registry);
-    fxRuntime(ctx).hooks.hidePets = () => options.getState().render.hidePets;
+    // ---- options (task ui-options): the same gate as the nameplates and the picker (`features.hide_pets`)
+    fxRuntime(ctx).hooks.hidePets = () => effectiveHidePets(ctx);
     if (!c.createManagerSfxSource || typeof r.attachSfx !== 'function') return;
     r.setSkillHooks(skillFx.hooks);
     try {
@@ -353,6 +365,16 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
           source.release();
           models.release();
         },
+        // ---- render-trails (task render-trails, WP-REND-31/32/33): read lazily on every call, a bundle that is not loaded yet only means "no enchant effect yet"
+        forcePath: (id, grip, hitSlow, force) => ctx.sim.forcePath?.(id, grip, hitSlow, force),
+        trails: () => ctx.features.features.trails,
+        itemProp: (id) => {
+          const p = ctx.data?.item(id);
+          return p
+            ? { sfxElemental: p.sfx_elemental, referStat1: p.refer_stat1, kind3: p.item_kind3 }
+            : undefined;
+        },
+        enchant: () => ctx.data?.bundle('item-ext')?.enchant,
       });
     } catch (error) {
       ctx.log.error(
@@ -370,7 +392,10 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
     const why = caps.softwareGl
       ? `this browser renders without a GPU (${gpu})`
       : `this device looks small (${String(caps.hardwareConcurrency ?? '?')} cores, ${String(caps.deviceMemory ?? '?')} GB memory; ${gpu})`;
-    ctx.log.info('render', `${why}: ?tier=low may run smoother`);
+    ctx.log.info(
+      'render',
+      `${why}: the Low tier (Options > Advanced, or ?tier=low in the address) may run smoother`,
+    );
   };
 
   const build = async (): Promise<void> => {
@@ -407,41 +432,29 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
         onWorldLog: (message) => {
           ctx.log.debug('render', message);
         },
+        // ---- render-tiers: the frame-time / VRAM / overload advice (printed once, never applied)
+        onTierRecommendation: (recommendation) => {
+          quality.onRecommendation(recommendation);
+        },
       });
       const dpr = typeof window === 'object' ? window.devicePixelRatio : 1;
-      // the saved `render` options (Medium, the original options, until the player changes them in the options window);
-      // `?tier=low|medium|high` in the address overrides them for this page (owner 2026-10-29)
-      const optionsStore = defineOptionsStore(ctx.stores.registry);
-      const urlTier = explicitTier(
+      // the stored options (Medium on a fresh profile: the original options on every device); `?tier=low|medium|high` is written into
+      // the store first as the player's own choice (owner 2026-10-29)
+      const start = quality.startOptions(
         options.search ?? (typeof location === 'object' ? location.search : ''),
       );
-      const startOptions = urlTier
-        ? c.tierPreset(urlTier, dpr)
-        : { ...optionsStore.getState().render };
       ctx.log.info(
         'render',
-        `the renderer starts in the ${startOptions.tier} tier${urlTier ? ' (address)' : ''} (device pixel ratio ${String(dpr)})`,
+        `the renderer starts in the ${start.tier} tier (device pixel ratio ${String(dpr)})`,
       );
-      advise(startOptions.tier);
-      await r.init(canvas, startOptions, ctx.features);
+      advise(start.tier);
+      await r.init(canvas, start, ctx.features);
       if (isDisposed()) {
         r.dispose();
         return;
       }
-      // live changes of the options window: only the fields that changed are applied, so an address override keeps the rest
-      let applied = startOptions;
-      removeOptions?.();
-      removeOptions = optionsStore.subscribe((state, prev) => {
-        if (state.render === prev.render) return;
-        const patch: Partial<RenderOptions> = {};
-        for (const key of Object.keys(state.render) as (keyof RenderOptions)[]) {
-          if (state.render[key] !== prev.render[key])
-            Object.assign(patch, { [key]: state.render[key] });
-        }
-        if (Object.keys(patch).length === 0) return;
-        applied = { ...applied, ...patch };
-        r.setOptions(applied);
-      });
+      // the options store follows the renderer from now on (and the recommendations reach the options window)
+      quality.attach(r);
       // the 2-D layer above the world canvas, after the device exists (its size and stacking follow the canvas); names and
       // balloons are cosmetic: a failure leaves the world running
       try {
@@ -529,6 +542,8 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
     draw(frame: RenderFrame) {
       const r = renderer;
       if (!r || desc === null) return;
+      // ---- render-tiers: the loop's overload latch, once per second (Plan/40 section 10.4)
+      quality.pollOverload(frame.nowMs);
       const view = frame.view as RenderViewReader | null;
       const rt = worldRuntime(ctx);
       const self = ctx.entities.self();
@@ -568,6 +583,9 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
         }
         r.setGauges(gauges);
       }
+      // ---- render-env (doc 41 §19, WP-REND-34): the 3-D destination arrow of the navigator (a quest goal, the quest helper, the minimap popup);
+      // outside the `tv` block above: a destination needs no target
+      r.setQuestArrow(questArrowState(navigatorOf(ctx), ctx.stores.worldStore.getState().worldId));
       skillFx.frame();
       // a visual-QA camera (`test.setCamera` / `test.cameraPath`, WP-REND-17) wins over the input camera: captures only
       const qa = qaCamera(ctx, frame.nowMs, active);
@@ -651,10 +669,9 @@ export function installRenderHost(ctx: ClientContext, options: RenderHostOptions
     },
     dispose() {
       life.disposed = true;
+      quality.dispose();
       removeResize?.();
       removeResize = null;
-      removeOptions?.();
-      removeOptions = null;
       overlay?.dispose();
       overlay = null;
       renderer?.dispose();

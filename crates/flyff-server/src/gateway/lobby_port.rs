@@ -6,6 +6,7 @@
 //! returning an outcome. Anything that happens later (the enter-world flush wait, a `NetEvent`) goes through a
 //! [`SessionHandle`] from the directory and arrives at the session task as a [`SessionCtl`].
 
+use super::netcount::{NetTotals, SessionNetSnapshot};
 use super::sink::{SinkMode, SinkShared, WsSink};
 use crate::gateway::wire;
 use async_trait::async_trait;
@@ -130,6 +131,17 @@ impl SessionMeta {
     /// Bytes waiting in the outbound queue of the socket.
     pub fn queued_bytes(&self) -> usize {
         self.sink.get().map_or(0, |s| s.queued().1)
+    }
+
+    /// The packet counters of the socket with the per-tag tables (`GET /admin/api/netstats?session=`, F-016);
+    /// `None` before the session task has attached its sink.
+    pub fn net(&self) -> Option<SessionNetSnapshot> {
+        self.sink.get().map(|s| s.net.snapshot())
+    }
+
+    /// The scalar packet counters of the socket without the tables (the session list of the same route).
+    pub fn net_totals(&self) -> Option<NetTotals> {
+        self.sink.get().map(|s| s.net.totals())
     }
 
     pub(crate) fn set_state(&self, st: GatewayState) {
@@ -396,7 +408,7 @@ impl GatewaySession {
 
     /// The game's sink for `Join` (`Open`) or `Reattach` (`Gated`; `open_gate` after `HelloAck`).
     pub fn make_game_sink(&self, mode: SinkMode) -> Box<dyn SessionSink> {
-        Box::new(WsSink::new(Arc::clone(&self.shared), mode))
+        Box::new(WsSink::new(Arc::clone(&self.shared), mode).with_peer(self.peer))
     }
 
     /// Opens the gate of a gated game sink (12 RA3): the held batches follow what is already queued.

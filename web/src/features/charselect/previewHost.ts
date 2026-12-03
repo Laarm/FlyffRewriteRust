@@ -3,8 +3,10 @@
 // is imported lazily (the `render/` chunk), so the login path never pays for it.
 //
 // What it builds, once, on the first preview request:
-//   * a `WorldRenderer` on a hidden canvas (the previews render into render targets of its context and are copied into the
-//     DOM canvases of the windows asynchronously, <= 15 fps),
+//   * a `WorldRenderer` on a hidden canvas with an alpha channel (`transparentCanvas`): the previews render into it and are copied into the
+//     DOM canvases of the windows with `drawImage`, no read-back (`PreviewRenderer`'s direct path; where that does not work they render into
+//     render targets and come back through an asynchronous read-back). The character select draws with the display (60 Hz), the other
+//     windows 15 times a second,
 //   * the texture loader over the decode pool and the asset layer (`/res` files),
 //   * the model provider (`.o3d`, `.chr`, `.ani` through the pool),
 //   * the `VisualRegistry` over the `models`, `items` and `movers` bundles,
@@ -33,6 +35,9 @@ export interface PreviewProbeRow {
   readonly motion: number;
   readonly motions?: readonly number[];
   readonly nonEmptyPixels: number;
+  /** Frames put into the canvas, and how (`direct`: `drawImage` of the GL canvas, `readback`: `putImageData`). */
+  readonly framesPresented?: number;
+  readonly path?: 'direct' | 'readback' | null;
 }
 
 /** The slice of 41's `PreviewHandle` this module drives. */
@@ -41,10 +46,28 @@ interface RealHandle {
   setSubject(subject: MoverVisualState): void;
   /** The extra model yaw of the paper doll (41's `PreviewHandle.setRotation`). */
   setRotation?(degrees: number): void;
+  /** The viewer's view of the `tryOn` preset (41's `PreviewHandle.setView`). */
+  setView?(view: unknown): void;
   invalidate(): void;
   readonly nonEmptyPixels: number;
   readonly framesPresented: number;
   readonly ready: Promise<void>;
+}
+
+/** One simulation frame in milliseconds (the sim steps at 60 Hz). */
+const FRAME_MS = 1000 / 60;
+/** The most simulation time one screen frame catches up with: a hidden tab or a stalled page pauses the animation, it does not fast-forward it. */
+export const MAX_CATCH_UP_MS = 100;
+
+/**
+ * The whole simulation frames that `dtMs` of screen time adds to the `accMs` that is still owed, and what is owed afterwards. The debt is
+ * capped at `MAX_CATCH_UP_MS`: a page that comes back from a hidden tab (one `dt` of minutes) would otherwise run 60 sim frames per screen frame for
+ * seconds, the three characters spinning through their cycles. The original counts frames, not time: a stall pauses the models.
+ */
+export function simFramesFor(accMs: number, dtMs: number): { frames: number; accMs: number } {
+  const owed = Math.min(MAX_CATCH_UP_MS, accMs + Math.max(0, dtMs));
+  const frames = Math.floor(owed / FRAME_MS);
+  return { frames, accMs: owed - frames * FRAME_MS };
 }
 
 /** Everything the service builds on the first request (and tears down in `dispose`). */
@@ -79,6 +102,8 @@ class LazyHandle implements PreviewHandleLike, CorePreviewHandle {
   selected: boolean;
   subject: MoverVisualState;
   rotation = 0;
+  /** The last view (`setView`), applied again when the real handle attaches (task ui-help-gm). */
+  view: unknown = null;
 
   constructor(
     readonly request: PreviewRequest,
@@ -100,6 +125,10 @@ class LazyHandle implements PreviewHandleLike, CorePreviewHandle {
     this.rotation = degrees;
     this.real?.setRotation?.(degrees);
   }
+  setView(view: unknown): void {
+    this.view = view;
+    this.real?.setView?.(view);
+  }
   invalidate(): void {
     this.real?.invalidate();
   }
@@ -115,6 +144,8 @@ export interface PreviewServiceDeps {
   readonly createRuntime: (ctx: ClientContext) => Promise<PreviewRuntime>;
   readonly requestFrame?: (fn: (nowMs: number) => void) => number;
   readonly cancelFrame?: (id: number) => void;
+  /** `true` while the page is hidden (default `document.hidden`): the loop keeps its place but neither steps nor draws. */
+  readonly isHidden?: () => boolean;
 }
 
 export function createPreviewService(
@@ -134,16 +165,24 @@ export function createPreviewService(
     ((id) => {
       cancelAnimationFrame(id);
     });
+  const hidden = deps.isHidden ?? (() => typeof document !== 'undefined' && document.hidden);
 
   const attach = (h: LazyHandle): void => {
     if (!runtime || h.closed || h.real) return;
     h.real = runtime.open({ ...h.request, subject: h.subject, selected: h.selected });
     if (h.rotation !== 0) h.real?.setRotation?.(h.rotation);
+    if (h.view !== null) h.real?.setView?.(h.view);
   };
 
   const loop = (now: number): void => {
     raf = 0;
     if (disposed || !runtime || open.size === 0) return;
+    // a hidden page does not animate: no step, no draw, and no debt for the frame that follows (the clock starts again)
+    if (hidden()) {
+      last = 0;
+      raf = request(loop);
+      return;
+    }
     const dt = last === 0 ? 0 : now - last;
     last = now;
     try {
@@ -279,21 +318,15 @@ export async function createRuntime(ctx: ClientContext): Promise<PreviewRuntime>
   hidden.width = 1;
   hidden.height = 1;
   hidden.dataset['testid'] = 'preview-gl';
-  hidden.style.cssText =
-    'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
-  document.body.append(hidden);
-
+  // never in the document: it only holds the drawing buffer the previews are copied out of (a canvas that is not in the page draws and copies
+  // like any other, and nothing composites it; it grows to the largest preview, so it must not look like a slot canvas of the page either)
   const renderer = new render.WorldRenderer({
+    transparentCanvas: true,
     onMissingTexture: (path, reason) => {
       ctx.log.debug('preview', `texture ${path}: ${reason}`);
     },
   });
-  try {
-    await renderer.init(hidden, { ...quality.DEFAULT_RENDER_OPTIONS }, ctx.features);
-  } catch (e) {
-    hidden.remove();
-    throw e;
-  }
+  await renderer.init(hidden, { ...quality.DEFAULT_RENDER_OPTIONS }, ctx.features);
   renderer.uploads.mode = 'loading';
   renderer.setTextureLoader(
     render.createPoolTextureLoader(pool, {
@@ -334,6 +367,16 @@ export async function createRuntime(ctx: ClientContext): Promise<PreviewRuntime>
       ctx.log.debug('preview', `render probe: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // the test hook of the pixel comparison of the two paths (`e2e/bfix3/charselect-perf.spec.ts`): only with the probe's test hooks
+  if (ctx.probe.test) {
+    try {
+      ctx.probe.extend('previewPaths', {
+        compare: (slot: number) => previews.comparePaths(slot, performance.now()),
+      });
+    } catch (e) {
+      ctx.log.debug('preview', `previewPaths probe: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   let accMs = 0;
 
   return {
@@ -350,13 +393,14 @@ export async function createRuntime(ctx: ClientContext): Promise<PreviewRuntime>
       previews.close(handle as unknown as Parameters<typeof previews.close>[0]);
     },
     frame(nowMs, dtMs) {
-      accMs += Math.max(0, dtMs);
-      const frames = Math.min(60, Math.floor(accMs / (1000 / 60)));
-      accMs -= frames * (1000 / 60);
-      if (frames > 0) host.step(frames);
-      host.update(1);
+      const due = simFramesFor(accMs, dtMs);
+      accMs = due.accMs;
+      if (due.frames > 0) host.step(due.frames);
+      // the pose is taken (and the palette uploaded) only when the simulation moved; an animated preview is drawn only then, every
+      // `stepsPerDraw(fps)`-th step (the character select 30 fps: every second one)
+      const posed = host.refresh(1);
       renderer.runUploads();
-      previews.render(nowMs);
+      previews.render(nowMs, posed, due.frames);
     },
     probe: () => previews.probe(),
     dispose() {
@@ -364,7 +408,6 @@ export async function createRuntime(ctx: ClientContext): Promise<PreviewRuntime>
       renderer.attachPreviews(null);
       host.dispose();
       renderer.dispose();
-      hidden.remove();
     },
   };
 }

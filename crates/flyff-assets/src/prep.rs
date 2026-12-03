@@ -1195,6 +1195,22 @@ impl AssetPrep {
         telemetry: Arc<AssetTelemetry>,
         make_builders: impl FnOnce(&Arc<ManifestParts>) -> Vec<Arc<dyn AssetBuilder>>,
     ) -> Result<AssetPrep, AssetError> {
+        // WP-WEB-23: the fingerprint mode is a property of the VFS (its entries carry the content stamp), so the
+        // configured mode must agree with it before anything is fingerprinted
+        match (cfg.fingerprint_mode, vfs.is_content_stamped()) {
+            (FingerprintMode::Content, false) => {
+                return Err(AssetError::build(
+                    "assets.fingerprint_mode = \"content\" needs a content-stamped VFS: call \
+                     flyff_assets::content_hashes::stamp_vfs on the Vfs before the game data is loaded",
+                ));
+            }
+            (FingerprintMode::Stat, true) => {
+                tracing::warn!(
+                    "the VFS carries content hashes although assets.fingerprint_mode = \"stat\": the fingerprints follow the VFS (content)"
+                );
+            }
+            _ => {}
+        }
         let cache = Cache::open(&cfg.cache_dir, cfg.disk_budget_bytes, Arc::clone(&clock))?;
         let parts = Arc::new(ManifestParts::new());
         let mut builders: BTreeMap<AssetKind, Arc<dyn AssetBuilder>> = BTreeMap::new();
@@ -1209,11 +1225,6 @@ impl AssetPrep {
                     "two builders registered for asset kind {kind}"
                 )));
             }
-        }
-        if cfg.fingerprint_mode == FingerprintMode::Content {
-            tracing::warn!(
-                "assets.fingerprint_mode = \"content\" is not implemented yet (WP-WEB-23); using stat fingerprints"
-            );
         }
         let pool = AssetPool::start(cfg.resolved_threads(), cfg.nice)
             .map_err(|e| AssetError::new(AssetErrorKind::Io, format!("asset pool: {e}")))?;
@@ -1787,9 +1798,11 @@ impl AssetPrep {
             });
         }
         CacheReport {
-            fingerprint_mode: match i.cfg.fingerprint_mode {
-                FingerprintMode::Stat => "stat",
-                FingerprintMode::Content => "content",
+            // the formulas follow the VFS (WP-WEB-23), so the report names what was really used
+            fingerprint_mode: if i.vfs.is_content_stamped() {
+                "content"
+            } else {
+                "stat"
             }
             .to_owned(),
             kinds,

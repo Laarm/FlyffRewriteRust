@@ -371,9 +371,9 @@ pub struct ModeFlagsBody {
     pub clear: Vec<ModeFlagName>,
 }
 
-/// `edit-character`: level, job, stats, skill points, skill reset (cap `act.character.edit`). A `rename` also needs
-/// `act.accounts` and a typed confirmation (WP-ADMIN-16 executes it); `quest` edits answer `501 needs_feature` until
-/// WP-ADMIN-31.
+/// `edit-character`: level, job, stats, skill points, skill reset and the quest operations (cap
+/// `act.character.edit`). A `rename` also needs `act.accounts` and a typed confirmation (WP-ADMIN-16 executes it); the
+/// two bulk quest removals (`remove_completed`, `remove_all`) are typed too (WP-ADMIN-31).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct EditCharacterBody {

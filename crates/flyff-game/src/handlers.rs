@@ -1555,6 +1555,34 @@ impl ClientHandlers for ClientCall<'_, '_> {
         crate::session::on_return_to_char_select(self.ctx, self.who);
     }
 
+    // ---- character sealing (doc 19 §18, WP-ITEM-27) ----
+    // PD-20 refuses the whole feature: the three requests (only a modified client sends them) are answered with
+    // `TID_SBEVE_NOTUSEITEM` and nothing else (PL-144).
+
+    fn on_seal_char_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::SealCharReq) {
+        crate::item::seal::on_refused(self.ctx, self.who);
+    }
+
+    fn on_seal_char_conm_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::SealCharConmReq) {
+        crate::item::seal::on_refused(self.ctx, self.who);
+    }
+
+    fn on_seal_char_get_req(&mut self, _sid: SessionId, _m: flyff_proto::pb::SealCharGetReq) {
+        crate::item::seal::on_refused(self.ctx, self.who);
+    }
+
+    // ---- client UI layout (doc 40 §11.4, WP-CLIENT-35) ----
+
+    fn on_client_ui_save(&mut self, _sid: SessionId, m: flyff_proto::pb::ClientUiSave) {
+        crate::client_ui::on_client_ui_save(self.ctx, self.who, m);
+    }
+
+    // ---- GM inspection (doc 23 §9.1, WP-GM-29) ----
+
+    fn on_mover_focus_req(&mut self, _sid: SessionId, m: flyff_proto::pb::MoverFocusReq) {
+        crate::gm::cmd::inspect::on_mover_focus_req(self.svc, self.ctx, self.who, m);
+    }
+
     fn unhandled(&mut self, sid: SessionId, name: &'static str) {
         *self.ctx.counters.unhandled.entry(name).or_default() += 1;
         tracing::debug!(

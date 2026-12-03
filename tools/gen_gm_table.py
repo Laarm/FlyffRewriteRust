@@ -178,6 +178,23 @@ HANDLERS = {
     213: 'cmd::content::quiz::quiz_state_next',
     214: 'cmd::content::quiz::quiz_event_close',
     'N17': 'cmd::content::control::content',
+    # ---- maintenance-gated (WP-AUTH-18)
+    'N16': 'cmd::maintenance::maintenance',
+    # ---- gm-inspect-snoop (WP-GM-29, WP-GM-31)
+    32: 'cmd::inspect::count',
+    36: 'cmd::inspect::ip',
+    134: 'cmd::inspect::userlist',
+    136: 'cmd::snoop::snoop',
+    137: 'cmd::snoop::snoop_guild',
+    # ---- gm-broadcast (WP-GM-30)
+    1: 'cmd::broadcast::around_buff',
+    39: 'cmd::broadcast::fall_snow',
+    40: 'cmd::broadcast::stop_snow',
+    41: 'cmd::broadcast::fall_rain',
+    42: 'cmd::broadcast::stop_rain',
+    73: 'cmd::broadcast::indirect',
+    116: 'cmd::broadcast::music',
+    117: 'cmd::broadcast::sound',
 }
 
 # Hand-written one-line help for the commands that have a handler; the others get the first clause of the table text.
@@ -358,6 +375,32 @@ HELP.update({
     'N17': 'State of the timed M7 features, and verbs that start, stop and advance them: /content [feature [verb]]',
 })
 
+# ---- maintenance-gated (WP-AUTH-18)
+HELP.update({
+    'N16': 'Switch the maintenance mode, or tell its state: /maintenance [on|off]',
+})
+
+# ---- gm-inspect-snoop (WP-GM-29, WP-GM-31)
+HELP.update({
+    32: 'Count the players online: [World CCU] n and Players online: n',
+    36: 'Show the address of an online player: /ip <name>',
+    134: 'List the names of every online player',
+    136: 'Receive copies of the whispers, chat, party and guild chat of a player: /snoop <name> [1 = stop]',
+    137: 'Log the chat of a guild to the audit log: /sg <guildName> [1 = stop]',
+})
+
+# ---- gm-broadcast (WP-GM-30)
+HELP.update({
+    1: 'Buff every living player around you (7 m plus body size), yourself included',
+    39: 'Accepted, does nothing (no snow in this build)',
+    40: 'Accepted, does nothing (no snow in this build)',
+    41: 'Start the rain: it shows at the next weather minute',
+    42: 'Stop the rain for everybody at once',
+    73: 'Let a mover say a line: /id <objId> <text>',
+    116: 'Play a background music in your world: /mu <musicId>',
+    117: 'Play a sound in your world: /so <soundId>',
+})
+
 # commands of this repository that have no row in the plan (appended to the plan's new commands, 8 cells like the
 # table of Plan/23 §4.9: key, name (aliases), side, min, args, behaviour, milestone, WP)
 REPO_NEW = [
@@ -375,6 +418,8 @@ NO_SELF = {
     'N07', 'N08', 'N09', 'N10', 'N11', 'N12', 'N13', 'N14', 'N15', 'N16',
     # ---- gm-content-control (WP-GM-26); 195 /lay, 199 /rrpass, 209 /hgmra and 213 /qsn keep needs_self
     96, 97, 98, 166, 167, 171, 178, 179, 180, 181, 184, 188, 193, 194, 197, 198, 211, 214, 'N17',
+    # ---- gm-broadcast (WP-GM-30): /id <objId> <text> never used the issuer (23 §3.10); 1, 116 and 117 keep needs_self
+    73,
 }
 
 AUTH = {

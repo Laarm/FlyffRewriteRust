@@ -6,8 +6,13 @@
 // (`registerTransactional`); until then the registry is empty and the helper only closes the 42 windows it is
 // told about through `closeApps`.
 
-/** Why transactional windows are closed (45 §2.5). */
-export type TransactionalReason = 'DuelAccepted' | 'OwnDeath' | 'WorldChange' | 'Logout' | 'Kicked';
+/**
+ * Why transactional windows are closed (45 §2.5). `Moved` is the walking avatar (`CWndWorld::Process`, `WndWorld.cpp:8265`,
+ * Plan/43 §6.8; `app/moveClose.ts`): it runs on every tick of a moving avatar, so a row's `close('Moved')` is silent while nothing of
+ * its family is open.
+ */
+export type TransactionalReason =
+  'DuelAccepted' | 'OwnDeath' | 'WorldChange' | 'Logout' | 'Kicked' | 'Moved';
 
 export interface TransactionalRow {
   /** Stable id of the row (the feature that registered it). */

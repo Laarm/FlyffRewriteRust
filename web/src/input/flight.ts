@@ -19,6 +19,7 @@ import { IK3_WAND } from '../gen/defs/itemkind';
 import { INPUT_BUTTONS } from '../gen/sim/wire';
 import { OBJMSG, STA } from '../game/combat/constants';
 import type { Vec3LH } from '../render/types';
+import { KeyAction } from './keymap';
 import type { SelfInfo } from './ports';
 import { CONTROL_BLOCKING_APPS, MODE_DONMOVE, REQ_USESKILL, type InputCore } from './worldTick';
 
@@ -342,8 +343,9 @@ export class FlightControl {
       // `MODE_FLY`: the old target goes (`SetObjFocus(NULL)`), the auto-attack ends; the action slot is the skill controller's
       c.targeting.setFocus(null);
       c.targeting.autoAttack = false;
-      this.accKeyed = c.keys.isHeld('Space');
-      this.turboKeyed = c.keys.isHeld('KeyX');
+      const km = c.keymap();
+      this.accKeyed = c.keys.anyHeld(km.codes(KeyAction.Jump));
+      this.turboKeyed = c.keys.anyHeld(km.codes(KeyAction.WalkToggle));
       this.select = 0;
     } else {
       // `MODE_GROUND`: `SetMouseMode(0)` leaves the lock, the camera locks (the camera driver)
@@ -381,27 +383,28 @@ export class FlightControl {
     const k = c.keys;
     // typing in the chat WINDOW never steers the broom (the movement keys count as up, §3.5)
     const typing = d.chat.isFocused();
-    const held = (code: string): boolean => !typing && k.isDown(code);
-    f.up = held('KeyW');
-    f.down = held('KeyS');
-    f.left = held('KeyA');
-    f.right = held('KeyD');
+    const km = c.keymap();
+    const held = (action: KeyAction): boolean => !typing && k.anyDown(km.codes(action));
+    f.up = held(KeyAction.Forward);
+    f.down = held(KeyAction.Backward);
+    f.left = held(KeyAction.TurnLeft);
+    f.right = held(KeyAction.TurnRight);
     // Space toggles the acceleration, X the turbo: rising edges against the previous control step
-    const space = !typing && k.isDown('Space');
+    const space = held(KeyAction.Jump);
     f.acc = space && !this.accKeyed;
     this.accKeyed = space;
-    const x = !typing && k.isDown('KeyX');
+    const x = held(KeyAction.WalkToggle);
     f.turbo = x && !this.turboKeyed;
     this.turboKeyed = x;
     // Z / Tab (the Z letter action obeys the modifier gate of §3.2)
-    const z = !typing && k.isDown('KeyZ') && !k.ctrl && !k.alt && !k.meta;
+    const z = held(KeyAction.Follow) && !k.ctrl && !k.alt && !k.meta;
     if (z && !this.traceKeyed) this.toggleTracking();
     this.traceKeyed = z;
-    const tab = !typing && k.isDown('Tab');
+    const tab = held(KeyAction.TargetCycle);
     if (tab && !this.selectKeyed) this.cycleTarget();
     this.selectKeyed = tab;
     // the attack of a held L button or Insert
-    if (c.mouse.L.down || k.isHeld('Insert')) this.attack(self);
+    if (c.mouse.L.down || k.anyHeld(km.codes(KeyAction.FlyAttack))) this.attack(self);
     // the steering pixels of the mouse (the remainder of a fraction stays for the next record)
     this.takeSteering();
     return true;
@@ -429,7 +432,9 @@ export class FlightControl {
    */
   onClick(self: SelfInfo): void {
     if (!self.flying || this.blocked(self)) return;
-    if (this.c.mouse.L.down || this.c.keys.isHeld('Insert')) this.attack(self);
+    if (this.c.mouse.L.down || this.c.keys.anyHeld(this.c.keymap().codes(KeyAction.FlyAttack))) {
+      this.attack(self);
+    }
   }
 
   /** Z: the focused mover is tracked, or the tracking ends (`SET_TRACKING`). */

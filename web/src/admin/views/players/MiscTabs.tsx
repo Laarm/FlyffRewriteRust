@@ -8,6 +8,7 @@ import { AuditTimeline } from './AuditTimeline';
 import { useCharacter } from './context';
 import { useBundle } from './gamedata';
 import { AddNote, NoteList } from './NotesPanel';
+import { QuestRowActions, QuestToolbar, useQuestEditing, useQuestTitles } from './QuestActions';
 import { T } from './strings';
 import { GuildChip } from '../guilds/GuildChip';
 
@@ -71,8 +72,10 @@ export function SkillsTab() {
 }
 
 export function QuestsTab() {
-  const { live } = useCharacter();
+  const { id, live } = useCharacter();
   const d = live.detail;
+  const { titles, empty } = useQuestTitles();
+  const { canEdit, note } = useQuestEditing(live.online);
   if (!d) return null;
   const active = d.quests.filter((q) => q.state < 14);
   const finished = d.quests.filter((q) => q.state >= 14);
@@ -80,7 +83,10 @@ export function QuestsTab() {
     {
       id: 'quest',
       header: T.quests.id,
-      cell: (q) => `#${String(q.quest)}`,
+      cell: (q) => {
+        const t = titles.get(q.quest);
+        return t === undefined || t === '' ? `#${String(q.quest)}` : `#${String(q.quest)} ${t}`;
+      },
       text: (q) => q.quest,
       sortable: true,
       filterable: true,
@@ -95,9 +101,24 @@ export function QuestsTab() {
           } as Column<QuestEntry>,
         ]
       : []),
+    ...(canEdit
+      ? [
+          {
+            id: 'actions',
+            header: T.quests.actions,
+            cell: (q: QuestEntry) => (
+              <QuestRowActions character={id} quest={q} finished={!withState} titles={titles} />
+            ),
+            text: () => '',
+            width: '190px',
+          } as Column<QuestEntry>,
+        ]
+      : []),
   ];
   return (
     <div className="plr-section" data-testid="quests-tab">
+      {canEdit && <QuestToolbar character={id} titles={titles} noQuests={empty} />}
+      {note !== null && <p className="adm-muted adm-small">{note}</p>}
       <section className="plr-section">
         <h3>
           {T.quests.active} <Badge>{active.length}</Badge>

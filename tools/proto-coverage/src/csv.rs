@@ -369,6 +369,60 @@ pub fn read_sites(text: &str) -> Result<Vec<UiSite>> {
     Ok(out)
 }
 
+/// Header of `ui_send_waivers.csv` (task ui-closure, ADR-024 "Waived send functions").
+pub const WAIVERS_HEADER: &str = "send_fn,reason,ref";
+
+/// One row of `ui_send_waivers.csv`: a conscious, reasoned "the client never sends this" for a row of
+/// `ui_send_sites.csv` whose packet is live in the protocol (so the row is not `dropped`). A waived row stays `todo` in
+/// the sites file; rule C9 takes it out of the due rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiver {
+    /// The `send_fn` of the sites row.
+    pub send_fn: String,
+    /// Why the client never sends it.
+    pub reason: String,
+    /// The ledger or feature-matrix ids (`PL-144; F-064; PD-20`) that carry the decision.
+    pub ref_id: String,
+}
+
+/// Reads `ui_send_waivers.csv`. Empty text (a missing file) is no waivers; the header must match when there is any text.
+pub fn read_waivers(text: &str) -> Result<Vec<Waiver>> {
+    let rows = parse_csv(text)?;
+    let Some((header, body)) = rows.split_first() else {
+        return Ok(Vec::new());
+    };
+    if header.join(",") != WAIVERS_HEADER {
+        bail!(
+            "ui_send_waivers.csv header is `{}`, want `{WAIVERS_HEADER}`",
+            header.join(",")
+        );
+    }
+    let mut out = Vec::with_capacity(body.len());
+    for (i, r) in body.iter().enumerate() {
+        let line = i + 2;
+        if r.len() != 3 {
+            bail!("ui_send_waivers.csv:{line}: {} cells, want 3", r.len());
+        }
+        out.push(Waiver {
+            send_fn: r[0].clone(),
+            reason: r[1].clone(),
+            ref_id: r[2].clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// Writes `ui_send_waivers.csv` (the order of the rows is kept).
+pub fn write_waivers(rows: &[Waiver]) -> String {
+    let mut out = String::new();
+    out.push_str(WAIVERS_HEADER);
+    out.push('\n');
+    for r in rows {
+        write_record(&mut out, &[&r.send_fn, &r.reason, &r.ref_id]);
+    }
+    out
+}
+
 /// Writes `ui_send_sites.csv`.
 pub fn write_sites(rows: &[UiSite]) -> String {
     let mut out = String::new();

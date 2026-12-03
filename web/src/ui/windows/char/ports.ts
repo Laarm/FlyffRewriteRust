@@ -25,7 +25,7 @@ export interface ItemCooldown {
 export interface CorePreviewRequest {
   readonly canvas: HTMLCanvasElement;
   /** `inventory`: the paper doll of `WIDC_CUSTOM20`; `statusPortrait`: the head of `WIDC_CUSTOM6` of the status window. */
-  readonly preset: 'inventory' | 'statusPortrait';
+  readonly preset: 'inventory' | 'statusPortrait' | 'tryOn';
   /** The opaque subject (`MoverVisualState` of 41); the shell never looks inside. */
   readonly subject: unknown;
 }
@@ -33,6 +33,11 @@ export interface CorePreviewRequest {
 export interface CorePreviewHandle {
   /** `m_fRot` of the paper doll (degrees, dragged with the pointer). */
   setRotation?(degrees: number): void;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67)
+  /** The opaque subject (`MoverVisualState`) changed: the model viewer's try-on pushes its new look (`LazyHandle` implements it). */
+  setSubject?(subject: unknown): void;
+  /** The viewer's view (`PreviewView` of 41: `rotYDeg`, `rotXDeg`, `panX`, `panY`, `scale`), applied to the camera; `null` = the preset's own camera. */
+  setView?(view: unknown): void;
   invalidate(): void;
   close(): void;
 }

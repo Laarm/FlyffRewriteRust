@@ -5,7 +5,7 @@
 import { memo, useEffect, useRef, useSyncExternalStore } from 'react';
 import { paintTooltipFrame, tileCanvas, tooltipFrame } from '../skin/tooltipFrame';
 import { MISSING, themePath, type UiImageCache } from '../skin/images';
-import { FONT } from '../text/fonts';
+import { FONT, lineHeight } from '../text/fonts';
 import { RichText } from '../text/RichText';
 import { Observable } from '../wnd/observable';
 import type { TooltipBoxView, TooltipService } from './TooltipService';
@@ -65,6 +65,7 @@ const Box = memo(function Box({
   const u = box.ultimate;
   const slotsLeft = box.x + 6 + Math.trunc((box.w - 194) / 2);
   const slotsTop = box.y + box.h - 32;
+  const cell = lineHeight(FONT.text);
   const iconUrl = u ? images.url(u.icon, 'exact') : null;
   const slotBg = u ? images.url('theme/WndChgElemItem.bmp', 'exact') : null;
   return (
@@ -87,6 +88,29 @@ const Box = memo(function Box({
           }}
         />
       )}
+      {box.badges?.map((b, i) => {
+        // right of the laid-out line: frame left + text width + 20 = text rect left + width + 12; the line pitch is cell + 2 (`tooltip.cpp:914`)
+        const line = box.lines[b.line];
+        if (!line) return null;
+        const url = images.url(b.path, 'exact');
+        return (
+          <div
+            key={`badge:${String(i)}`}
+            className="tt-badge"
+            data-line={b.line}
+            style={{
+              position: 'absolute',
+              left: box.x + line.width + 12,
+              top: box.y + b.line * (cell + 2),
+              width: b.cut.w,
+              height: b.cut.h,
+              backgroundRepeat: 'no-repeat',
+              backgroundPosition: `${String(-b.cut.x)}px ${String(-b.cut.y)}px`,
+              ...(url ? { backgroundImage: `url("${url}")` } : {}),
+            }}
+          />
+        );
+      })}
       {u &&
         Array.from({ length: u.slots }, (_v, i) => {
           const gem = u.gems?.[i] ?? null;

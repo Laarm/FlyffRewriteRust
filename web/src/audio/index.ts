@@ -44,23 +44,32 @@ export type { AudioEngine, AudioState } from './engine';
 export { createAudioEngine } from './engine';
 export type { AudioContextLike, EngineDeps, GestureTarget } from './engine';
 export { MusicPlayer } from './music';
-export type { MediaElementLike, MusicSnapshot } from './music';
+export type { CodecSupport, CrossfadeState, MediaElementLike, MusicSnapshot } from './music';
 export {
   bgmGain,
   DEFAULT_AUDIO_OPTIONS,
   masterGain,
   normalizeAudioOptions,
+  audioToNeuzIni,
   optionsFromNeuzIni,
+  parseNeuzIniAudio,
   sfxGain,
   sfxHundredthsDb,
   sfxPlayable,
+  stepFromIniFloat,
 } from './options';
 export type { AudioOptions } from './options';
 export { BGM_ALIASES, MusicTable, SoundTable, soundFilePath } from './tables';
 export type { MusicEntry, SoundEntry } from './tables';
 export { AUDIO_TEXT_OGG_UNSUPPORTED, createAppBinding } from './bindings/app';
-export { createAudioProbe } from './debug';
-export type { AudioProbe } from './debug';
+export { audioStatus, createAudioProbe } from './debug';
+export type {
+  AudioLimits,
+  AudioProbe,
+  AudioStatus,
+  AudioStatusLevel,
+  AudioStatusSource,
+} from './debug';
 export { AudioBufferCache } from './loader';
 export { parsePcmWav } from './wav';
 export { relativePosition } from './positional';
@@ -105,6 +114,8 @@ export interface AudioDeps {
   readonly now?: () => number;
   /** Phone-class device: halves the voice cap and the decoded budget (default: `(pointer: coarse)` / `deviceMemory <= 4`). */
   readonly lowEnd?: boolean;
+  /** The initial visibility of the page, read once at creation (default: the page's own, WP-AUDIO-14). */
+  readonly hidden?: boolean;
   /** Test seams. */
   readonly createContext?: EngineDeps['createContext'];
   readonly target?: EngineDeps['target'];
@@ -191,6 +202,7 @@ export function createAudio(deps: AudioDeps): Audio {
       options: deps.options,
       ...(deps.createContext ? { createContext: deps.createContext } : {}),
       ...(deps.target !== undefined ? { target: deps.target } : {}),
+      ...(deps.hidden !== undefined ? { hidden: deps.hidden } : {}),
     });
   } catch (e) {
     deps.log.warn(
@@ -354,7 +366,11 @@ export function createAudio(deps: AudioDeps): Audio {
     },
     tick() {
       try {
+        // a running cross-fade ends on the context clock (no timers: a hidden tab throttles them, the clock keeps going)
+        music.update();
         preload.tick();
+        // the Ogg notice (§11.9): after the screen change, so that the chat clear of `openField()` cannot wipe it (D-011)
+        binding.tick();
         // the director runs while a world is shown and the local player exists (a loading screen or a reconnect pauses it)
         if (state.screen().s === 'InGame' && state.self().objId !== 0) director.tick();
       } catch (error) {
@@ -370,7 +386,7 @@ export function createAudio(deps: AudioDeps): Audio {
     setOptions: (patch) => {
       engine.setOptions(patch);
     },
-    probe: createAudioProbe(engine, music, { sfx, director, regions, cache, preload }),
+    probe: createAudioProbe(engine, music, { lowEnd, sfx, director, regions, cache, preload }),
     dispose: () => {
       for (const off of offs.splice(0)) off();
       sfx.dispose();

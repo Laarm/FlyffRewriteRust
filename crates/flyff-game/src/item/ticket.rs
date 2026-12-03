@@ -16,7 +16,10 @@
 //! **Fixes** (against the original): every check of the use runs BEFORE the keep time starts (the original started it
 //! and then dropped an invalid layer); `IsActiveTicket` without a table row is `false` (the original dereferenced
 //! null). **Deviation**: the "in use" mark is set by the use and refreshed by the 16-tick pass, so it can lag a lost
-//! buff by up to 15 ticks (the original's `IsUsing` evaluated `GetTicket()` at every check).
+//! buff by up to 15 ticks (the original's `IsUsing` evaluated `GetTicket()` at every check). **Addition (D-006)**: the
+//! pass has no exemption for game masters, like the original (`User.cpp:417-441` asks only `GetTicket()`), so a GM
+//! `/te 2 ...` into Kebaras is sent back to Madrigal within 16 ticks; the game master (and only he) gets one `Text`
+//! line in the chat box that names the reason and the way in (`ticket_world_line`).
 
 use super::container::StorageId;
 use super::env::{ItemConfig, ItemEnv};
@@ -28,7 +31,7 @@ use super::pockets::pocket::is_available;
 use super::usage::RowCx;
 use super::usage::system::{CONSUME, Sys};
 use crate::buff::{BuffCx, BuffKey, BuffKind};
-use crate::ctx::{GameCtx, Services};
+use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::follow::Followup;
 use crate::item::buffitems::Later;
 use crate::mover::Mover;
@@ -43,6 +46,8 @@ use flyff_common::math::Vec3;
 use flyff_common::{LayerId, ObjId, WorldId};
 use flyff_data::GameData;
 use flyff_data::props::item::ItemProp;
+use flyff_proto::pb;
+use flyff_rules::chat::TEXT_CHAT;
 
 /// The pass runs when `(tick + obj id) & PASS_MASK == 0` (`m_nCount & 15`, the pattern of the pet pass).
 const PASS_MASK: u64 = 15;
@@ -211,6 +216,26 @@ pub fn use_ticket(
     CONSUME
 }
 
+/// The chat line of a game master who stood in the ticket world `world` without a running ticket and was sent back to
+/// Madrigal (D-006): the reason, the place and the way in (the lowest ticket item of the world, by id).
+fn ticket_world_line(data: &GameData, world: WorldId) -> String {
+    let way = match data
+        .tickets
+        .tickets
+        .iter()
+        .find(|(_, t)| t.world == world.0)
+    {
+        Some((item, _)) => {
+            format!("Use a ticket (for example item {item}) from the inventory to enter.")
+        }
+        None => "Use a ticket of that world from the inventory to enter.".to_owned(),
+    };
+    format!(
+        "World {} is a ticket world: it needs a running ticket, game masters included. You were sent back to Madrigal. {way}",
+        world.0
+    )
+}
+
 /// The 16-tick ticket pass of `CUser::Process`, called by `item::tick::process` right after the keep-time pass (an
 /// item flagged expired this tick is seen by the same tick's pass).
 pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
@@ -229,6 +254,9 @@ pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
         let in_ticket_world = data.tickets.is_target(m.core.world.0);
         let ticket = get_ticket(m, &data);
         let has_buff = crate::buff::core::find_ik3(m, &data, IK3_TICKET).is_some();
+        // `IsAuthHigher( AUTH_GAMEMASTER )`, asked only to decide who is told why (D-006, below)
+        let is_gm = m.player().is_some_and(|p| p.ident.authority.is_gm());
+        let world = m.core.world;
         let mut running = ticket;
         if in_ticket_world {
             if ticket.is_none() {
@@ -236,14 +264,35 @@ pub fn tick(svc: &mut Services, ctx: &mut GameCtx<'_>) {
                 if has_buff {
                     crate::buff::api::remove_by_ik3(svc, ctx, id, IK3_TICKET);
                 }
-                if let Err(e) = ctx.worlds.replace(
+                match ctx.worlds.replace(
                     id,
                     WorldId(WI_WORLD_MADRIGAL),
                     MADRIGAL_START,
                     LayerId(0),
                     ReplaceKind::Force,
                 ) {
-                    tracing::debug!(player = id.0, "ticket world exit refused: {e}");
+                    // D-006 (BFIX2): the original asks nothing but `GetTicket()` here (`User.cpp:417-441`: no test of the
+                    // authority, no text), so a game master who `/te`s into Kebaras is sent back like everybody else
+                    // (KEEP). The port only adds the answer the original lacks, to the game masters: one chat line that
+                    // names the reason and the way in. A player hears nothing, as before.
+                    Ok(()) if is_gm => {
+                        tracing::info!(
+                            player = id.0,
+                            world = world.0,
+                            "ticket world without a running ticket: the game master is sent back to Madrigal"
+                        );
+                        let line = ticket_world_line(&data, world);
+                        crate::chat::send_to(
+                            ctx,
+                            PlayerRef(id),
+                            pb::Text {
+                                kind: TEXT_CHAT,
+                                text: line,
+                            },
+                        );
+                    }
+                    Ok(()) => {}
+                    Err(e) => tracing::debug!(player = id.0, "ticket world exit refused: {e}"),
                 }
                 running = None;
             }

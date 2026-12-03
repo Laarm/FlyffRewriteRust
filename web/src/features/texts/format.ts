@@ -20,6 +20,7 @@ import {
 } from '../../gen/defs/text';
 import { CHATSTY } from '../../ui/chat/styles';
 import { formatTid } from '../common/text';
+import { CAPTION_TINT_ANNOUNCE } from '../hud/captions';
 import {
   COLOR_TEXT_GENERAL,
   COLOR_WORLD_MSG,
@@ -50,6 +51,8 @@ export type TextAction =
       readonly text: string;
       readonly small: boolean;
       readonly log: boolean;
+      /** `dwColor` of `AddCaption` (ARGB); absent = the default caption colour. */
+      readonly color?: number;
     }
   /** `OpenMessageBoxUpper`. */
   | { readonly type: 'box'; readonly text: string };
@@ -122,6 +125,8 @@ export function systemNoticeActions(texts: TextApi, text: string): TextAction[] 
       text: formatTid(texts, TID_ADMIN_ANNOUNCE, [text]),
       small: false,
       log: false,
+      // `CDPClient::OnSystem` (`DPClient.cpp:12230`) passes `D3DCOLOR_ARGB( 255, 255, 255, 153 )`
+      color: CAPTION_TINT_ANNOUNCE,
     });
   }
   return out;

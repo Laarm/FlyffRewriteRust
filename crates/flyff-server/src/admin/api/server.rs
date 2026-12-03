@@ -10,7 +10,7 @@
 //! | `PUT /admin/api/config/{key}`, `DELETE ...` | `act.server` | `SetRuntime` / `UnsetRuntime` of a live key, audited as `admin.config` | [`config`] |
 //! | `GET /admin/api/jobs`, `POST /admin/api/jobs/{name}/run` | `act.server` | the scheduler's jobs (`Query::ListJobs`), "run now" (`AdminCmd::RunJob`) | [`jobs`] |
 //! | `GET/POST /admin/api/backups`, `POST .../{name}/verify`, `GET .../{name}/download` | `act.server` | list, backup now, verify, download (P; loopback unless `admin.allow_backup_download_remote`) | [`backups`] |
-//! | `GET/PUT /admin/api/maintenance` | `act.server` | maintenance state, supervisor detection; the toggle needs WP-AUTH-18 | [`maintenance`] |
+//! | `GET/PUT /admin/api/maintenance` | `act.server` | maintenance state, supervisor detection; `PUT {enabled}` is the maintenance switch (WP-AUTH-18, audited as `admin.maintenance`) | [`maintenance`] |
 //!
 //! Every mutation writes `requested` before it dispatches and `done` / `failed` after (`AuditTrail`); an
 //! unacknowledged `requested` record answers `503 audit_unavailable` and nothing is dispatched.

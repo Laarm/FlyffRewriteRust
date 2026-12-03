@@ -6,6 +6,7 @@ import type { ConfirmResult } from '../../components/ConfirmDialog';
 import type {
   AccountView,
   ActionDone,
+  ActionResult,
   AltClustersView,
   AltsView,
   BanView,
@@ -22,6 +23,7 @@ import type {
   Page,
   PetBody,
   PositionTo,
+  QuestOp,
   RemoveItemBody,
   RenameBody,
   StaffView,
@@ -155,6 +157,15 @@ export const muteCharacter = (
   given: ConfirmResult,
 ): Promise<unknown> =>
   action('mute', seconds === null ? { character } : { character, seconds }, given);
+
+/** `edit-character` with a quest operation (WP-ADMIN-31): the six ops of `QuestOp`; for the two bulk ones the quest id is 0 and ignored. */
+export const editQuest = (
+  character: number,
+  op: QuestOp,
+  quest: number,
+  given: ConfirmResult,
+): Promise<ActionResult> =>
+  action('edit-character', { character, edit: { quest: { op, quest } } }, given);
 
 export const unmuteCharacter = (character: number, given: ConfirmResult): Promise<unknown> =>
   action('unmute', { character }, given);

@@ -7,6 +7,8 @@
 //  * the wheel scrolls one line per notch (not while the page covers the range).
 // FIX (not in the original): hidden items are skipped consistently when painting and hit-testing, and the scroll
 // position is clamped when items are removed; an item is one line (the original wrapped long items into the next one).
+// FIX (not in the original, D-004): `SortListBox` and `FindString` share ONE comparator, `compareListText` (the original
+// sorts with `_stricmp` and searches with `strcmp`).
 
 import type { Point, Rect } from '../layout/geometry';
 import { rectHeight, rectWidth } from '../layout/geometry';
@@ -60,10 +62,26 @@ export interface ListBoxState extends ControlViewState {
   leftMargin: number;
 }
 
-/** `CWndListBox::FindString` (binary search over a SORTED list; -1 when the first letters differ). */
+/**
+ * The ONE comparator of a sorted list: `_stricmp` (ASCII case-insensitive, characters compared after lower-casing), what
+ * `CWndListBox::SortListBox` sorts with (WndControl.cpp:2594-2604) and what {@link findStringIndex} searches with.
+ */
+export function compareListText(a: string, b: string): number {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/**
+ * `CWndListBox::FindString` (binary search over a list sorted by {@link compareListText}; -1 when the first letters
+ * differ). FIX (not in the original, D-004): the original searches with `strcmp` (case-sensitive) in a list that
+ * `SortListBox` sorted with `_stricmp`, which only works while every entry has one case; the CamelCase command names of
+ * the generated table (`gen/gm.ts`) made `/rates` land on `rmvnpc`. The search, its end test (first letter) and the sort
+ * use the same comparator here, so a full entry is always found, in any case of the typed text.
+ */
 export function findStringIndex(items: readonly { text: string }[], text: string): number {
   if (items.length === 0) return -1;
-  const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const cmp = compareListText;
   let begin = 0;
   let end = items.length - 1;
   let div = begin + Math.trunc((end - begin) / 2);
@@ -83,7 +101,7 @@ export function findStringIndex(items: readonly { text: string }[], text: string
     item = items[end];
     result = end;
   }
-  if (text.at(0) !== item?.text.at(0)) result = -1;
+  if (text.at(0)?.toLowerCase() !== item?.text.at(0)?.toLowerCase()) result = -1;
   return result;
 }
 
@@ -350,14 +368,10 @@ export class ListBox extends Control<ListBoxState> {
     }
     return cur;
   }
-  /** `SortListBox`: case-insensitive by text (`_stricmp`). */
+  /** `SortListBox`: case-insensitive by text (`_stricmp`), the order {@link findStringIndex} searches in. */
   sortListBox(): void {
     const items = this.state.get().items.slice();
-    items.sort((a, b) => {
-      const x = a.text.toLowerCase();
-      const y = b.text.toLowerCase();
-      return x < y ? -1 : x > y ? 1 : 0;
-    });
+    items.sort((a, b) => compareListText(a.text, b.text));
     this.state.patch({ items, cur: -1 });
   }
   setOnMouseColor(color: number): void {

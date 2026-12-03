@@ -97,6 +97,8 @@ pub enum JoinStep {
     HousingAllInfo,
     /// `CampusUpdate` (doc 21).
     CampusUpdate,
+    /// `ClientUiLoad` (doc 40 §11.4, WP-CLIENT-35): the stored window layout, only for a character that has one.
+    ClientUi,
     /// `ChatSettingsNtf` (doc 23): the privacy toggles and the ignore list, the last step of the batch.
     ChatSettings,
 }
@@ -216,6 +218,9 @@ impl JoinRegistry {
         r.register(Box::new(
             crate::event::secret_room::join::SecretRoomInfoStep,
         ));
+        // doc 40 §11.4 (WP-CLIENT-35, task ui-options): the stored window layout, only for a character that has one (before
+        // `ChatSettings` by its `JoinStep`)
+        r.register(Box::new(crate::client_ui::ClientUiStep));
         r
     }
 

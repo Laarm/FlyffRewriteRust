@@ -15,6 +15,9 @@
 //  - The stored "open" flag is not used to reopen windows (the original's code for it is commented out, KEEP).
 //  - Every storage access is guarded: a throwing, full or corrupt storage leaves the UI working (windows open at the
 //    positions of their layout).
+//  - The server mirror (WP-CLIENT-35, `features/layoutsync`): `readRaw()` is the exact stored text, `replace(text)` stores a text that
+//    came from the server (validated; NOT reported by `onWrite`), `onWrite(fn)` hears every write of the record with the stored text
+//    and `applyToOpen()` re-runs `restore` on the open applets. The record format is untouched.
 
 import type { Logger } from '../../platform/log';
 import { safeStorage } from '../../platform/storage';
@@ -65,6 +68,8 @@ export interface RegInfoOptions {
   frames: () => Iterable<WndNeuz>;
   /** Default: `safeStorage.local` (40's wrapper with in-memory fallback). */
   storage?: RegInfoStorage;
+  /** `true` while the pointer drags a frame (`applyToOpen` leaves everything alone then); default: never. */
+  dragging?: (frame: WndNeuz) => boolean;
   /** Which frames are applets; default {@link defaultIsApplet}. WP-UI-15's applet registry replaces it. */
   isApplet?: (frame: WndNeuz) => boolean;
   log?: Logger;
@@ -162,6 +167,7 @@ export function restoredRect(
 export class RegInfoStore implements WindowRectStore {
   readonly #o: RegInfoOptions;
   readonly #storage: RegInfoStorage;
+  readonly #writeListeners = new Set<(text: string) => void>();
 
   constructor(options: RegInfoOptions) {
     this.#o = options;
@@ -198,6 +204,69 @@ export class RegInfoStore implements WindowRectStore {
     } catch (e) {
       this.#o.log?.warn('ui', `regInfo read failed: ${String(e)}`);
       return null;
+    }
+  }
+
+  /** The exact text stored for the current character (`null`: no character, nothing stored, or the storage throws). */
+  readRaw(): string | null {
+    const key = this.key;
+    if (key === null) return null;
+    try {
+      return this.#storage.get(key);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Stores `text` (a record that came from the server) as the record of the current character, byte for byte. Validated with
+   * `parseRegInfo`: `false` (nothing stored) for a corrupt, foreign-version or unreadable one, and while there is no character.
+   * The write is NOT reported by `onWrite`.
+   */
+  replace(text: string): boolean {
+    const key = this.key;
+    if (key === null || parseRegInfo(text) === null) return false;
+    try {
+      return this.#storage.set(key, text);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Calls `fn` with the stored text after every write of the record (`save`, `saveAll`, `clear`), not after `replace`. */
+  onWrite(fn: (text: string) => void): () => void {
+    this.#writeListeners.add(fn);
+    return () => {
+      this.#writeListeners.delete(fn);
+    };
+  }
+
+  /** `restore` on every open applet frame that is not being dragged (a record that arrived while windows are open). */
+  applyToOpen(): void {
+    let frames: WndNeuz[];
+    try {
+      frames = [...this.#o.frames()];
+    } catch {
+      return;
+    }
+    for (const f of frames) {
+      let busy: boolean;
+      try {
+        busy = this.#o.dragging?.(f) ?? false;
+      } catch {
+        busy = false;
+      }
+      if (!busy) this.restore(f);
+    }
+  }
+
+  #wrote(text: string): void {
+    for (const fn of [...this.#writeListeners]) {
+      try {
+        fn(text);
+      } catch (e) {
+        this.#o.log?.warn('ui', `regInfo write listener failed: ${String(e)}`);
+      }
     }
   }
 
@@ -242,7 +311,9 @@ export class RegInfoStore implements WindowRectStore {
     const key = this.key;
     if (key === null) return;
     try {
-      this.#storage.set(key, JSON.stringify({ v: REGINFO_VERSION, uiRes: [0, 0], windows: {} }));
+      const text = JSON.stringify({ v: REGINFO_VERSION, uiRes: [0, 0], windows: {} });
+      this.#storage.set(key, text);
+      this.#wrote(text);
     } catch {
       // storage unavailable: nothing was stored anyway
     }
@@ -275,7 +346,9 @@ export class RegInfoStore implements WindowRectStore {
         }
         next.windows[String(f.appId)] = entry;
       }
-      this.#storage.set(key, JSON.stringify(next));
+      const text = JSON.stringify(next);
+      this.#storage.set(key, text);
+      this.#wrote(text);
     } catch (e) {
       this.#o.log?.warn('ui', `regInfo write failed: ${String(e)}`);
     }

@@ -84,6 +84,9 @@ export class SkyTextures {
   private cachedQuality: 0 | 1 | 2 | null = null;
   private cachedPaths: SkyPaths | null = null;
   private disposed = false;
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** Continent sky overrides (`paths()` keeps them on a quality change). */
+  private pinned: readonly string[] = [];
 
   constructor(
     private readonly cache: Pick<TextureCache, 'acquire'>,
@@ -106,6 +109,7 @@ export class SkyTextures {
         this.cachedPaths.glow,
         this.cachedPaths.snow,
         ...this.cachedPaths.flares,
+        ...this.pinned,
       ]);
       for (const [path, h] of [...this.handles]) {
         if (!keep.has(path)) {
@@ -132,6 +136,34 @@ export class SkyTextures {
   texture(path: string, prio: Prio = Prio.Near): Texture | null {
     const h = this.request(path, prio);
     return h?.state === 'ready' ? h.texture : null;
+  }
+
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /**
+   * Pins the continent sky overrides (exact lower-case VFS paths under `weather/`, no quality variant) and requests the new ones
+   * at `Prio.Near`; a quality change in `paths()` does not release them. Overrides that dropped out of the list are released.
+   */
+  pin(paths: readonly string[]): void {
+    if (this.disposed) return;
+    const old = this.pinned;
+    this.pinned = [...paths];
+    const own = this.cachedPaths;
+    const standard = new Set<string>(
+      own === null
+        ? []
+        : [...own.sky, ...own.cloud, own.sun, own.moon, own.glow, own.snow, ...own.flares],
+    );
+    for (const p of old) {
+      if (paths.includes(p) || standard.has(p)) continue;
+      this.handles.get(p)?.release();
+      this.handles.delete(p);
+    }
+    for (const p of paths) this.request(p, Prio.Near);
+  }
+
+  /** `true` when `path` is resident (does not request it). */
+  ready(path: string): boolean {
+    return this.handles.get(path)?.state === 'ready';
   }
 
   /** `true` when `path` is requested and still loading. */

@@ -1,11 +1,11 @@
 //! Character edits of the console (Plan/25 §4.6, §11.5, §11.10): level, job, stats, skills, quests, rename.
 //! **WP-ADMIN-12** implements the edits of an online character with the services the GM commands use (`/level`, `/changejob`,
 //! `/stat`, `/InitSkillExp`, 23 rows 52-56 and 62); `Rename` is **WP-ADMIN-16** (21 §3.3) and `Quest` is Phase C
-//! (**WP-ADMIN-31**): both answer `not_implemented`.
+//! (**WP-ADMIN-31**, the semantics of `/bq /eq /rq /raq /rcq`, see `quest_edit`).
 //!
 //! An edit needs the character **online and alive** (the pools are refilled by a level or job change, which must not
-//! half-revive a corpse) and passes rank protection. The answer is a one-entry report whose info says what changed:
-//! `{field, before, after}`.
+//! half-revive a corpse; a quest edit does not need it alive) and passes rank protection. The answer is a one-entry
+//! report whose info says what changed: `{field, before, after}`.
 
 use super::common::{check_rank, fail, online_player, report};
 use super::{TargetId, TargetResult, not_implemented};
@@ -28,12 +28,32 @@ pub const MAX_BASE_STAT: u16 = 9999;
 /// What a quest edit does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuestOp {
-    /// Start the quest.
+    /// Start the quest (`/bq`): state 0, no start effects.
     Start,
-    /// Complete it.
+    /// Complete it (`/eq`): state 14, no reward.
     Complete,
-    /// Remove it from the quest book.
+    /// Remove it from the quest book (`/rq`): the active, completed and checked lists.
     Remove,
+    /// Remove, then start again (the only way to restart a finished quest).
+    Reset,
+    /// Forget every completed quest (`/rcq`); the quest id is ignored.
+    RemoveCompleted,
+    /// Forget every quest, active and completed (`/raq`); the quest id is ignored.
+    RemoveAll,
+}
+
+impl QuestOp {
+    /// The wire spelling (`start`, `complete`, `remove`, `reset`, `remove_completed`, `remove_all`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            QuestOp::Start => "start",
+            QuestOp::Complete => "complete",
+            QuestOp::Remove => "remove",
+            QuestOp::Reset => "reset",
+            QuestOp::RemoveCompleted => "remove_completed",
+            QuestOp::RemoveAll => "remove_all",
+        }
+    }
 }
 
 /// One edit of an online character (25 §11.10 `CharacterEdit`).
@@ -145,7 +165,9 @@ pub(super) fn edit_character(
 ) -> AdminOutput {
     match &cmd.edit {
         CharacterEdit::Rename(_) => return not_implemented("rename a character", "WP-ADMIN-16"),
-        CharacterEdit::Quest { .. } => return not_implemented("edit a quest", "WP-ADMIN-31"),
+        CharacterEdit::Quest { op, quest } => {
+            return quest_edit(svc, ctx, &actor, cmd.character, *op, *quest);
+        }
         _ => {}
     }
     let target = TargetId::Character(cmd.character);
@@ -170,6 +192,132 @@ pub(super) fn edit_character(
         let after = snapshot(ctx, who);
         let (b, a) = changed(&before, &after, keys);
         Ok(json!({"field": cmd.edit.field(), "before": b, "after": a}))
+    })();
+    report(vec![match r {
+        Ok(info) => TargetResult::ok(target).with_info(info),
+        Err(f) => TargetResult::failed(target, f),
+    }])
+}
+
+// ---- quests (WP-ADMIN-31, task admin-content) ----------------------------------------------------------------------
+
+/// The quest state of the book of `who` for `before`/`after`: `{state: u8|null, completed}`.
+fn quest_state(ctx: &GameCtx<'_>, who: PlayerRef, q: u32) -> Value {
+    let Some(book) = ctx.player(who).and_then(|m| m.player()).map(|p| &p.quests) else {
+        return Value::Null;
+    };
+    json!({"state": book.find(q).map(|r| r.state), "completed": book.is_complete(q)})
+}
+
+/// The counts of the book for the bulk operations: `{active, completed}`.
+fn quest_counts(ctx: &GameCtx<'_>, who: PlayerRef) -> Value {
+    let (a, c) = ctx
+        .player(who)
+        .and_then(|m| m.player())
+        .map_or((0, 0), |p| {
+            (p.quests.doc.active.len(), p.quests.doc.completed.len())
+        });
+    json!({"active": a, "completed": c})
+}
+
+/// `EditCharacter{Quest{op, quest}}` (Plan/25 §4.3, semantics of `/bq /eq /rq /raq /rcq`): the character must be
+/// online (alive or not) and pass rank protection. The bodies are the quest engine's GM API
+/// ([`crate::quest::gm`]); the console rulings on top (the legacy GM stored any id):
+///
+/// * `Start`, `Complete` and `Reset` of an id the data does not know (or above `u16::MAX`) are `NotFound`;
+/// * `Complete` needs an ACTIVE record (else `StaleTarget`); there is NO reward and no follow-up quest, and a quest
+///   without a property or with `SetRepeat` just drops its record (`after.completed` is then false);
+/// * `Start` of an active quest restarts it at step 0, of a finished one is `Invalid` (use `Reset`); a full book
+///   (`MAX_QUEST`) is `Invalid`;
+/// * `Remove` of a quest the character neither has nor finished is `StaleTarget`;
+/// * `Reset` is `gm_remove` then `gm_begin` in one body.
+///
+/// The answer's info is `{field: "quest", op, quest, before, after}`; `before`/`after` are `{state, completed}`, or
+/// `{active, completed}` counts for the two bulk operations.
+fn quest_edit(
+    svc: &mut Services,
+    ctx: &mut GameCtx<'_>,
+    actor: &AdminActor,
+    character: CharacterId,
+    op: QuestOp,
+    quest: u32,
+) -> AdminOutput {
+    let target = TargetId::Character(character);
+    let r = (|| -> Result<Value, AdminFailure> {
+        let who = online_player(svc, ctx, character)?;
+        check_rank(actor, ctx, who.0)?;
+        let bulk = matches!(op, QuestOp::RemoveCompleted | QuestOp::RemoveAll);
+        let known = u16::try_from(quest).is_ok() && ctx.data.quests.quests.get(quest).is_some();
+        let (active, complete, count) =
+            ctx.player(who)
+                .and_then(|m| m.player())
+                .map_or((false, false, 0), |p| {
+                    (
+                        p.quests.is_active(quest),
+                        p.quests.is_complete(quest),
+                        p.quests.doc.active.len(),
+                    )
+                });
+        if matches!(op, QuestOp::Start | QuestOp::Complete | QuestOp::Reset) && !known {
+            return Err(fail(AdminErrorCode::NotFound, format!("no quest {quest}")));
+        }
+        match op {
+            QuestOp::Start if complete && !active => {
+                return Err(fail(
+                    AdminErrorCode::Invalid,
+                    format!("quest {quest} is finished: use Reset"),
+                ));
+            }
+            QuestOp::Start | QuestOp::Reset if !active && count >= crate::quest::MAX_QUEST => {
+                return Err(fail(
+                    AdminErrorCode::Invalid,
+                    format!(
+                        "the quest book is full ({} quests)",
+                        crate::quest::MAX_QUEST
+                    ),
+                ));
+            }
+            QuestOp::Complete if !active => {
+                return Err(fail(
+                    AdminErrorCode::StaleTarget,
+                    format!("the character has not started quest {quest} or it is finished"),
+                ));
+            }
+            QuestOp::Remove if !active && !complete => {
+                return Err(fail(
+                    AdminErrorCode::StaleTarget,
+                    format!("the character does not have quest {quest}"),
+                ));
+            }
+            _ => {}
+        }
+        let snap = |ctx: &GameCtx<'_>| {
+            if bulk {
+                quest_counts(ctx, who)
+            } else {
+                quest_state(ctx, who, quest)
+            }
+        };
+        let before = snap(ctx);
+        match op {
+            QuestOp::Start => crate::quest::gm::gm_begin(svc, ctx, who, quest),
+            QuestOp::Complete => crate::quest::gm::gm_end(svc, ctx, who, quest),
+            QuestOp::Remove => crate::quest::gm::gm_remove(svc, ctx, who, quest),
+            QuestOp::Reset => {
+                crate::quest::gm::gm_remove(svc, ctx, who, quest);
+                crate::quest::gm::gm_begin(svc, ctx, who, quest);
+            }
+            QuestOp::RemoveCompleted => crate::quest::gm::gm_remove_completed(svc, ctx, who),
+            QuestOp::RemoveAll => crate::quest::gm::gm_remove_all(svc, ctx, who),
+        }
+        let after = snap(ctx);
+        Ok(json!({
+            "field": "quest",
+            "op": op.name(),
+            "quest": if bulk { 0 } else { quest },
+            "before": before,
+            "after": after,
+        }))
     })();
     report(vec![match r {
         Ok(info) => TargetResult::ok(target).with_info(info),

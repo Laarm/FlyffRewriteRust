@@ -79,6 +79,15 @@ export function sameAudioOptions(a: AudioOptions, b: AudioOptions): boolean {
 }
 
 /**
+ * `(int)(volume * 10)` of the options window (`m_nStep[i] = (int)(vol * 10)`) and the step of an ini volume: the product is a float32,
+ * truncated, then clamped to 0..10 (FIX: the original never clamped, a hand-edited `Sound 1 1.5 0.5` gave step 15). A volume that is
+ * not a finite number takes `fallback`.
+ */
+export function stepFromIniFloat(x: number, fallback: number): number {
+  return clampStep(Math.trunc(Math.fround(Math.fround(x) * 10)), fallback);
+}
+
+/**
  * The legacy `Sound v e b` line of `neuz.ini`: `voice = v != 0`, `sfxStep = trunc(e * 10)`, `bgmStep = trunc(b * 10)`
  * (float32 products, like the C++ `float`).
  */
@@ -89,9 +98,57 @@ export function optionsFromNeuzIni(
 ): Pick<AudioOptions, 'voice' | 'sfxStep' | 'bgmStep'> {
   return {
     voice: v !== 0,
-    sfxStep: clampStep(Math.trunc(Math.fround(e * 10)), 10),
-    bgmStep: clampStep(Math.trunc(Math.fround(b * 10)), 5),
+    sfxStep: stepFromIniFloat(e, 10),
+    bgmStep: stepFromIniFloat(b, 5),
   };
+}
+
+/** A decimal number token of the ini (`GetNumber` / `GetFloat`); anything else is malformed. */
+const INI_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+const iniNumber = (token: string | undefined): number | undefined =>
+  token !== undefined && INI_NUMBER.test(token) ? Number(token) : undefined;
+
+/**
+ * The audio lines of a `neuz.ini` text (`HwOption.cpp:867-892`): `BattleBGM n` and `Sound v e b`. `//` starts a comment, unknown keys
+ * are ignored, the keys are case sensitive like the original's, a later line overrides an earlier one field by field, and a
+ * malformed number leaves its field out of the result. The volumes are clamped to 0..10 (`stepFromIniFloat`); `v` and `n` are
+ * `!= 0` after the integer truncation of `GetNumber`. Returns only the fields the text set.
+ */
+export function parseNeuzIniAudio(text: string): Partial<AudioOptions> {
+  const out: Partial<AudioOptions> = {};
+  for (const raw of text.split(/\r\n|\r|\n/)) {
+    const comment = raw.indexOf('//');
+    const tokens = (comment < 0 ? raw : raw.slice(0, comment)).trim().split(/\s+/);
+    if (tokens[0] === 'BattleBGM') {
+      const n = iniNumber(tokens[1]);
+      if (n !== undefined) out.battleBgm = Math.trunc(n) !== 0;
+    } else if (tokens[0] === 'Sound') {
+      const v = iniNumber(tokens[1]);
+      const e = iniNumber(tokens[2]);
+      const b = iniNumber(tokens[3]);
+      if (v !== undefined) out.voice = Math.trunc(v) !== 0;
+      if (e !== undefined) out.sfxStep = stepFromIniFloat(e, DEFAULT_AUDIO_OPTIONS.sfxStep);
+      if (b !== undefined) out.bgmStep = stepFromIniFloat(b, DEFAULT_AUDIO_OPTIONS.bgmStep);
+    }
+  }
+  return out;
+}
+
+/** `m_nStep * 0.1f` printed with `%.1f`: the float32 product of the step and the float 0.1. */
+const iniVolume = (step: number): string =>
+  Math.fround(clampStep(step, 0) * Math.fround(0.1)).toFixed(1);
+
+/**
+ * The audio lines `CHwOption::Save` writes (`HwOption.cpp:1163-1173`, in its order): `BattleBGM %d` then `Sound %d %.1f %.1f`, each
+ * ending in a newline. `parseNeuzIniAudio(audioToNeuzIni(o))` gives back the same four fields.
+ */
+export function audioToNeuzIni(
+  o: Pick<AudioOptions, 'voice' | 'sfxStep' | 'bgmStep' | 'battleBgm'>,
+): string {
+  return (
+    `BattleBGM ${o.battleBgm ? 1 : 0}\n` +
+    `Sound ${o.voice ? 1 : 0} ${iniVolume(o.sfxStep)} ${iniVolume(o.bgmStep)}\n`
+  );
 }
 
 /**

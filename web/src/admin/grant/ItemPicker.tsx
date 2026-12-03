@@ -2,6 +2,7 @@
 // matches. It reads the same game data as the catalogue.
 import { useEffect, useMemo, useState } from 'react';
 import { TextInput } from '../components';
+import { FloatingLayer } from '../components/FloatingLayer';
 import { filterCatalog, idQuery, NO_FILTER } from './catalog';
 import { ensureGrantData, useGrantData } from './data';
 import { ItemIcon } from './ItemIcon';
@@ -17,6 +18,7 @@ export function ItemPicker({ value, onChange, label, placeholder }: ItemPickerPr
   const data = useGrantData((s) => s.data);
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     void ensureGrantData();
   }, []);
@@ -32,7 +34,7 @@ export function ItemPicker({ value, onChange, label, placeholder }: ItemPickerPr
     setOpen(false);
   };
   return (
-    <div className="grant-typeahead">
+    <div className="grant-typeahead" ref={setBox}>
       <TextInput
         role="combobox"
         aria-label={label}
@@ -63,7 +65,17 @@ export function ItemPicker({ value, onChange, label, placeholder }: ItemPickerPr
         }}
       />
       {open && matches.length > 0 && (
-        <ul className="grant-suggest" role="listbox" aria-label={`${label} matches`}>
+        <FloatingLayer
+          as="ul"
+          anchor={box}
+          matchWidth
+          onAnchorHidden={() => {
+            setOpen(false);
+          }}
+          className="grant-suggest"
+          role="listbox"
+          aria-label={`${label} matches`}
+        >
           {matches.map((m) => (
             <li key={m.id} role="option" aria-selected={m.id === value}>
               <button
@@ -81,7 +93,7 @@ export function ItemPicker({ value, onChange, label, placeholder }: ItemPickerPr
               </button>
             </li>
           ))}
-        </ul>
+        </FloatingLayer>
       )}
     </div>
   );

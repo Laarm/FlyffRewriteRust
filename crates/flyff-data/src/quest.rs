@@ -574,7 +574,9 @@ impl QuestProp {
     /// The projection `QuestProp -> QuestClientDef` of Plan/14 §10.5.1 (the `quests` bundle, and the golden
     /// condition tables of the predicate tests): values raw as loaded, NPC keys lower-cased, texts resolved; nothing
     /// server-only (no `QSAY` lines, drops, start effects, removals, params). `SetEndRewardHide(1)` gives
-    /// `rewards: null`; a patrol zone of world 0 is absent; the goal coordinates truncate toward zero.
+    /// `rewards: null`, `reward_hide: true` and the real rewards in `hidden_rewards` (the client lists placeholder
+    /// lines until the quest is complete); a patrol zone of world 0 is absent; the goal coordinates truncate toward
+    /// zero.
     pub fn client_def(&self) -> QuestClientDef {
         client_def(self)
     }
@@ -742,11 +744,9 @@ fn end(p: &QuestProp) -> QuestEnd {
     }
 }
 
-fn rewards(p: &QuestProp) -> Option<QuestRewards> {
-    if p.end_reward_hide {
-        return None;
-    }
-    Some(QuestRewards {
+/// The rewards a quest prop lists, hidden or not: the one builder of [`rewards`] and of the hidden-reward field.
+fn rewards_of(p: &QuestProp) -> QuestRewards {
+    QuestRewards {
         items: p
             .end_reward_items
             .iter()
@@ -773,7 +773,16 @@ fn rewards(p: &QuestProp) -> Option<QuestRewards> {
         }),
         pet_levelup: p.end_reward_pet_levelup,
         tsp: p.end_reward_tsp,
-    })
+    }
+}
+
+/// `rewards` of the frozen schema: `None` for a quest with `SetEndRewardHide(1)` (the real lines are
+/// [`QuestClientDef::hidden_rewards`]).
+fn rewards(p: &QuestProp) -> Option<QuestRewards> {
+    if p.end_reward_hide {
+        return None;
+    }
+    Some(rewards_of(p))
 }
 
 /// `QuestProp -> QuestClientDef` (14 §10.5.1).
@@ -800,6 +809,9 @@ fn client_def(p: &QuestProp) -> QuestClientDef {
                 })
             })
             .collect(),
+        // ---- hidden rewards (task m7-server-fixes)
+        reward_hide: p.end_reward_hide,
+        hidden_rewards: p.end_reward_hide.then(|| rewards_of(p)),
     }
 }
 

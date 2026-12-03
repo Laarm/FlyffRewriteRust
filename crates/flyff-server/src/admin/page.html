@@ -131,7 +131,7 @@ async function loadRates(){
   fill('rates',rows,(tr,r)=>{cell(tr,r.key);cell(tr,r.data_default);cell(tr,r.toml);cell(tr,r.overridden);cell(tr,r.effective);
     const td=document.createElement('td');
     const inp=document.createElement('input');inp.type='number';inp.step='any';inp.style.width='6em';inp.placeholder='value';td.appendChild(inp);
-    td.appendChild(button('Set',async()=>{await api('PUT','/admin/api/rates/'+r.key,{value:Number(inp.value)});await loadRates()}));
+    td.appendChild(button('Set',async()=>{const n=Number(inp.value);if(inp.value.trim()===''||!Number.isFinite(n)){say('enter a number (Reset removes the override)',true);return}await api('PUT','/admin/api/rates/'+r.key,{value:n});await loadRates()}));
     td.appendChild(button('Reset',async()=>{await api('PUT','/admin/api/rates/'+r.key,{value:null});await loadRates()}));
     tr.appendChild(td)});
 }

@@ -1,26 +1,40 @@
-//! The World & Content area of the console (Plan/25 §7; **WP-ADMIN-30**): the spawn table with "respawn now", the
-//! monster census, the Event.lua modifiers with the weather, the weather switch (phase-gated) and the registry of the
-//! content panels of Phase C (every panel answers `501 needs_feature` until its system exists; **WP-ADMIN-31**).
+//! The World & Content area of the console (Plan/25 §7; **WP-ADMIN-30**, **WP-ADMIN-31**): the spawn table with
+//! "respawn now", the monster census, the Event.lua modifiers with the weather, the weather switch (WP-GM-30) and
+//! the ten content panels of Phase C with their actions.
 //!
 //! | route | cap | what |
 //! |---|---|---|
 //! | `GET /admin/api/spawns?world=` | `view.map` | the respawn lines of a world (layer 0): target, alive, awake, countdown (`SpawnStatus`) |
 //! | `POST /admin/api/spawns/{region}/respawn` | `act.world` | make a line due now: `respawn-region` of the action route, same audit and answer |
+//! | `POST /admin/api/spawns/{region}/scale` | `act.world` | the CUT `SetSpawnScale`: catalogued and unmounted, `501 needs_feature WP-ADMIN-31` |
 //! | `GET /admin/api/census?world=` | `view.map` | monsters by rank, asleep and awake, the top 20 types (`Census`) |
 //! | `GET /admin/api/events/modifiers` | `view.dashboard` | the Event.lua modifiers with their sources, the running Lua events, the weather (`EventInfo`) |
-//! | `PUT /admin/api/weather/{world}` | `act.world` | rain or snow on or off; `501 needs_feature WP-GM-30` until the weather service exists |
-//! | `GET /admin/api/content/{panel}`, `POST /admin/api/content/{panel}/{action}` | `view.map` / `act.world` | the content panels: `404` for an unknown panel, `501 needs_feature` with the panel's work package |
+//! | `PUT /admin/api/weather/{world}` | `act.world` | rain or snow on or off, or clear (`event::weather::{fall_rain, stop_rain}`; snow is an accepted no-op), audited as `admin.config` with key `weather` (WP-GM-30) |
+//! | `GET /admin/api/content/{panel}` | `view.map` | the read view of a content panel ([`mod@panels`], the quiz sets from [`quiz`]); `404` for an unknown panel |
+//! | `POST /admin/api/content/{panel}/{action}` | `act.world` | a verb of a panel ([`actions`]); `quiz/import` is [`quiz`]; `404` for any other pair |
+//!
+//! | file | what |
+//! |---|---|
+//! | [`dto`] | the DTOs of this area and the registry row `PanelDto` |
+//! | [`panels_dto`] | the panel views, the action bodies and answers, the quiz import types |
+//! | [`mod@panels`] | the read of a panel over any `GameLink` |
+//! | [`actions`] | the action table and flow (reason, typed confirmation, `admin.content` audit pair) |
+//! | [`quiz`] | the quiz question sets and the question import |
 //!
 //! The rates and the event flags keep their routes of Plan/10 §13.2 (`GET /admin/api/rates`, `PUT /admin/api/rates/{key}`,
 //! `GET /admin/api/events`, `PUT /admin/api/events/{id}`); `GET /admin/api/rates` also tells the allowed range of each
-//! rate (`min`, `max`, `min_exclusive`).
+//! rate (`min`, `max`, `min_exclusive`). The panels poll REST (no WebSocket subscription, no admin protobuf message).
 
+pub mod actions;
 pub mod dto;
+pub mod panels;
+pub mod panels_dto;
+pub mod quiz;
 
-use super::actions::{self, GameLink};
+use super::actions::{self as action_route, GameLink};
 use super::{ApiState, Routes};
 use crate::admin::auth::Who;
-use crate::admin::dto::{ErrorCode, ErrorDetails, Mutation};
+use crate::admin::dto::Mutation;
 use crate::admin::error::{ApiError, ApiResult};
 use crate::admin::guard::{AuditTrail, MutationJson, Policy};
 use crate::admin::identity::Identity;
@@ -55,9 +69,8 @@ pub struct PanelSpec {
     pub wp: &'static str,
 }
 
-/// The nine panels of 25 §7.3, in the order of the table. Each shows "Not available yet (needs WP-...)" until its
-/// system exists; WP-ADMIN-31 builds the panels themselves (the Event.lua panel only waits for that work package,
-/// the Event.lua store and the scheduler already exist).
+/// The ten panels (the nine of 25 §7.3, in the order of the table, and the 1:1 guild combat that M7 added after the
+/// table). `wp` is metadata: the work package of the system the panel shows.
 pub const PANELS: &[PanelSpec] = &[
     PanelSpec {
         id: "events",
@@ -83,6 +96,11 @@ pub const PANELS: &[PanelSpec] = &[
         id: "guild-siege",
         title: "Guild siege",
         wp: "WP-SOCIAL-16",
+    },
+    PanelSpec {
+        id: "gc1to1",
+        title: "Guild combat 1:1",
+        wp: "WP-SOCIAL-25",
     },
     PanelSpec {
         id: "rainbow-race",
@@ -249,13 +267,13 @@ async fn respawn(
     Who(who): Who,
     Path(region): Path<u32>,
     MutationJson(m): MutationJson<RespawnNowBody>,
-) -> ApiResult<Json<actions::dto::ActionResult>> {
+) -> ApiResult<Json<action_route::dto::ActionResult>> {
     let envelope = Mutation {
         body: json!({"world": m.body.world, "layer": m.body.layer, "region": region}),
         reason: m.reason,
         confirm: m.confirm,
     };
-    actions::run_action(&st, &who, "respawn-region", envelope)
+    action_route::run_action(&st, &who, "respawn-region", envelope)
         .await
         .map(Json)
 }
@@ -507,26 +525,51 @@ fn panel_of(id: &str) -> ApiResult<&'static PanelSpec> {
         .ok_or_else(|| ApiError::not_found(format!("there is no content panel '{id}'")))
 }
 
-fn needs(p: &PanelSpec) -> ApiError {
-    ApiError::new(
-        ErrorCode::NeedsFeature,
-        format!("not available yet: the {} panel needs {}", p.title, p.wp),
-    )
-    .with_details(ErrorDetails {
-        wp: Some(p.wp.to_owned()),
-        ..ErrorDetails::default()
-    })
-}
-
 /// `GET /admin/api/content/{panel}`.
-async fn panel_read(Who(_who): Who, Path(panel): Path<String>) -> ApiResult<Json<Value>> {
-    Err(needs(panel_of(&panel)?))
+async fn panel_read(
+    State(st): State<ApiState>,
+    Who(_who): Who,
+    Path(panel): Path<String>,
+) -> ApiResult<Json<panels_dto::PanelViewDto>> {
+    let spec = panel_of(&panel)?;
+    let mut view = panels::read(st.ops.as_ref(), spec).await?;
+    // the quiz panel shows the question sets of the database under the round state
+    if let panels_dto::PanelBodyDto::Quiz(q) = &mut view.body {
+        let (sets, error) = quiz::sets(&st).await;
+        q.sets = sets;
+        q.sets_error = error;
+    }
+    Ok(Json(view))
 }
 
-/// `POST /admin/api/content/{panel}/{action}`.
+/// `POST /admin/api/content/{panel}/{action}`. The envelope is parsed by the extractor before the panel and the
+/// action are looked up, so a malformed body is `400 bad_request` whatever the path says.
 async fn panel_action(
-    Who(_who): Who,
-    Path((panel, _action)): Path<(String, String)>,
+    State(st): State<ApiState>,
+    Who(who): Who,
+    Path((panel, action)): Path<(String, String)>,
+    MutationJson(m): MutationJson<Value>,
 ) -> ApiResult<Json<Value>> {
-    Err(needs(panel_of(&panel)?))
+    let spec = panel_of(&panel)?;
+    if spec.id == "quiz" && action == "import" {
+        let r = quiz::import(&st, &who, m).await?;
+        return Ok(Json(serde_json::to_value(r).unwrap_or(Value::Null)));
+    }
+    let policy = st.policy();
+    let mut r = actions::run(
+        st.ops.as_ref(),
+        &policy,
+        &st.ops.audit,
+        &who,
+        &panel,
+        &action,
+        m,
+    )
+    .await?;
+    if let panels_dto::PanelBodyDto::Quiz(q) = &mut r.view.body {
+        let (sets, error) = quiz::sets(&st).await;
+        q.sets = sets;
+        q.sets_error = error;
+    }
+    Ok(Json(serde_json::to_value(r).unwrap_or(Value::Null)))
 }

@@ -1,7 +1,13 @@
 // The element of an edit control (Plan/42 §8.7): a transparent `<input>` / `<textarea>` over the client rect, `FONT.text`,
 // black text and caret. The control owns the semantics (`EditCtrl.domInput` / `domKeyDown`); this view only wires the DOM.
 
-import { useCallback, useSyncExternalStore, type ChangeEvent, type KeyboardEvent } from 'react';
+import {
+  useCallback,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { rectHeight, rectWidth } from '../layout/geometry';
 import { EBS_MULTILINE, EBS_NUMBER, EBS_PASSWORD, EBS_READONLY } from '../layout/styles';
 import { FONT, fontStyle, lineHeight } from '../text/fonts';
@@ -35,6 +41,9 @@ export function EditCtrlView({ control }: { control: EditCtrl }) {
     autoComplete: 'off',
     onChange,
     onKeyDown,
+    onContextMenu: (e: MouseEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+      control.domContextMenu(e);
+    },
     onFocus: () => {
       control.domFocus();
     },

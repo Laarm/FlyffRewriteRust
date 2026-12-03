@@ -40,6 +40,12 @@ export interface ChatActions {
 export interface CommandListView {
   /** The auto-complete names (authority filtered), sorted. */
   names(): readonly string[];
+  /**
+   * `true` when `token` (the text after the slash, no spaces) is the full name or an alias of a command the issuer may
+   * use, in any case. Enter then sends the line instead of completing it to the selected list entry (D-009: the aliases
+   * `/ul`, `/id` are not entries of the list, which holds the names only). Absent = only the entries count.
+   */
+  isCommandToken?(token: string): boolean;
 }
 
 /** The chat-filter window's writes (45 persists them in `optionsStore.chatFilters`). */

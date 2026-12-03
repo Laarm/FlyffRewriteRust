@@ -127,6 +127,8 @@ export interface LoopStats {
   readonly overloaded: boolean;
   /** Iterations above the CPU budget. */
   readonly overBudgetFrames: number;
+  /** ---- measure-client (task measure-client, WP-CLIENT-32): the most sim events one iteration returned (Plan/40 section 15: <= 256). */
+  readonly eventsPerFrameMax: number;
   /** Last and maximum time of each section of the iteration (frame budget probes). */
   readonly sections: Readonly<Record<LoopSection, { last: number; max: number }>>;
 }
@@ -155,6 +157,15 @@ export interface GameLoop {
   readonly stats: LoopStats;
 }
 
+// ---- measure-client (WP-CLIENT-32): slots of the per-iteration doubles of `createGameLoop` (see there)
+const REG_HEARTBEAT = 0;
+const REG_LAST_NOW = 1;
+const REG_LAST_FRAME_MS = 2;
+const REG_RENDERED_ALPHA = 3;
+const REG_LAST_RENDER_AT = 4;
+const REG_LAP_START = 5;
+const REG_SIZE = 6;
+
 const ORIGIN: readonly [number, number, number] = [0, 0, 0];
 const EMPTY_RESULT: SimFrameResult = { stepped: 0, viewFresh: false, view: null, events: [] };
 
@@ -181,12 +192,15 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
   let renderedFrames = 0;
   let errors = 0;
   let hidden = false;
-  let heartbeat = 0;
-  let lastNow = 0;
-  let lastFrameMs = 0;
-  let renderedAlpha = 1;
-  let lastRenderAt: number | null = null;
+  // ---- measure-client (task measure-client, WP-CLIENT-32): the doubles that change every iteration live in one Float64Array. A `let`
+  // that a closure captures is a context slot, and storing a non-Smi double into a context slot allocates a HeapNumber per store; the
+  // allocation test (`loop.alloc.test.ts`) found those stores in `iterate` (heartbeat, lastNow, lastFrameMs, renderedAlpha,
+  // lastRenderAt and the lap start of every section). No behaviour change.
+  const reg = new Float64Array(REG_SIZE);
+  reg[REG_RENDERED_ALPHA] = 1;
+  reg[REG_LAST_RENDER_AT] = Number.NaN; // NaN: no frame has been rendered yet
   let overBudgetFrames = 0;
+  let eventsPerFrameMax = 0;
   let slowStreak = 0;
   let overloaded = false;
 
@@ -205,11 +219,10 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
     }
   };
 
-  let lapStart = 0;
   const lap = (section: LoopSection): void => {
     const t = time();
-    sections.record(section, t - lapStart);
-    lapStart = t;
+    sections.record(section, t - (reg[REG_LAP_START] ?? 0));
+    reg[REG_LAP_START] = t;
   };
   const onSystemError = (name: string, error: unknown): void => {
     fail(`system:${name}`, error);
@@ -217,9 +230,9 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
 
   const iterate = (nowMs: number, render: boolean): IterationInfo => {
     const started = time();
-    heartbeat = nowMs;
-    lastNow = nowMs;
-    lapStart = started;
+    reg[REG_HEARTBEAT] = nowMs;
+    reg[REG_LAST_NOW] = nowMs;
+    reg[REG_LAP_START] = started;
     const ports = deps.ports();
 
     // 0. due and alpha
@@ -276,6 +289,7 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
     lap('sim');
 
     // 5. sim events
+    if (result.events.length > eventsPerFrameMax) eventsPerFrameMax = result.events.length;
     if (result.events.length > 0) {
       for (const listener of eventListeners) {
         try {
@@ -358,7 +372,10 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
         fail('render.draw', error);
       }
       try {
-        const dt = lastRenderAt === null ? 0 : Math.min(100, Math.max(0, nowMs - lastRenderAt));
+        const lastRenderAt = reg[REG_LAST_RENDER_AT] ?? Number.NaN;
+        const dt = Number.isNaN(lastRenderAt)
+          ? 0
+          : Math.min(100, Math.max(0, nowMs - lastRenderAt));
         ports.ui?.process(dt);
       } catch (error) {
         fail('ui', error);
@@ -373,10 +390,11 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
       }
       lap('publish');
 
-      if (lastRenderAt !== null) frameTimes.record(nowMs - lastRenderAt);
-      lastRenderAt = nowMs;
+      const previousRender = reg[REG_LAST_RENDER_AT] ?? Number.NaN;
+      if (!Number.isNaN(previousRender)) frameTimes.record(nowMs - previousRender);
+      reg[REG_LAST_RENDER_AT] = nowMs;
       renderedFrames += 1;
-      renderedAlpha = alpha;
+      reg[REG_RENDERED_ALPHA] = alpha;
       fpsWindow.add(nowMs, 1);
     }
 
@@ -389,7 +407,7 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
     iterations += 1;
     stepsWindow.add(nowMs, stepped);
     const elapsed = time() - started;
-    lastFrameMs = elapsed;
+    reg[REG_LAST_FRAME_MS] = elapsed;
     if (elapsed > budgetMs) overBudgetFrames += 1;
     if (elapsed > OVERLOAD_ITERATION_MS && due >= MAX_STEPS_PER_ITERATION) {
       slowStreak += 1;
@@ -451,26 +469,27 @@ export function createGameLoop(deps: LoopDeps): GameLoop {
       hidden = value;
     },
     get heartbeat() {
-      return heartbeat;
+      return reg[REG_HEARTBEAT] ?? 0;
     },
     frameTimes,
     get stats(): LoopStats {
       return {
         simFrame,
-        clientFrame: clientFrameAt(lastNow),
+        clientFrame: clientFrameAt(reg[REG_LAST_NOW] ?? 0),
         frameSkew,
-        stepsPerSec: stepsWindow.sum(lastNow),
-        fps: fpsWindow.sum(lastNow),
+        stepsPerSec: stepsWindow.sum(reg[REG_LAST_NOW] ?? 0),
+        fps: fpsWindow.sum(reg[REG_LAST_NOW] ?? 0),
         droppedSteps,
         hidden,
-        lastFrameMs,
-        alpha: renderedAlpha,
+        lastFrameMs: reg[REG_LAST_FRAME_MS] ?? 0,
+        alpha: reg[REG_RENDERED_ALPHA] ?? 1,
         iterations,
         renderedFrames,
         stepErrors: { ...stepErrors },
         errors,
         overloaded,
         overBudgetFrames,
+        eventsPerFrameMax,
         sections: sections.snapshot(),
       };
     },

@@ -179,6 +179,104 @@ fn write_tail(buf: &mut BytesMut, server_frame: u64) {
     }
 }
 
+// ---- per-message accounting (doc 10 §7.4 / §12.2, WP-OPS-18) ----------------------------------------------
+
+/// Protobuf wire types of the fields `scan_batch` has to skip.
+const WIRE_VARINT: u8 = 0;
+const WIRE_FIXED64: u8 = 1;
+const WIRE_LEN: u8 = 2;
+const WIRE_FIXED32: u8 = 5;
+
+/// Reads one field key: `(field number, wire type)`; `None` for a truncated key, field number 0 or one above
+/// `u32::MAX`.
+fn scan_key(buf: &mut &[u8]) -> Option<(u32, u8)> {
+    let key = encoding::decode_varint(buf).ok()?;
+    let field = u32::try_from(key >> 3).ok().filter(|f| *f != 0)?;
+    Some((field, u8::try_from(key & 7).ok()?))
+}
+
+/// Reads a length prefix that fits into what is left of `buf`.
+fn scan_len(buf: &mut &[u8]) -> Option<usize> {
+    let len = usize::try_from(encoding::decode_varint(buf).ok()?).ok()?;
+    (len <= buf.len()).then_some(len)
+}
+
+/// Drops `n` bytes from the front of `buf`.
+fn scan_advance(buf: &mut &[u8], n: usize) -> Option<()> {
+    *buf = buf.get(n..)?;
+    Some(())
+}
+
+/// Skips the value of a field of wire type `wire` (groups and the reserved types are malformed here).
+fn scan_skip(buf: &mut &[u8], wire: u8) -> Option<()> {
+    match wire {
+        WIRE_VARINT => {
+            encoding::decode_varint(buf).ok()?;
+            Some(())
+        }
+        WIRE_FIXED64 => scan_advance(buf, 8),
+        WIRE_LEN => {
+            let len = scan_len(buf)?;
+            scan_advance(buf, len)
+        }
+        WIRE_FIXED32 => scan_advance(buf, 4),
+        _ => None,
+    }
+}
+
+/// The `ServerMsg` oneof tag of `body`: the field number of the first length-delimited field above `obj_id`
+/// (field 1). `Ok(None)` for a well-formed body without a message, `Err(())` for a malformed one.
+fn scan_oneof_tag(mut body: &[u8]) -> Result<Option<u32>, ()> {
+    while !body.is_empty() {
+        let (field, wire) = scan_key(&mut body).ok_or(())?;
+        if field >= 2 && wire == WIRE_LEN {
+            return Ok(Some(field));
+        }
+        scan_skip(&mut body, wire).ok_or(())?;
+    }
+    Ok(None)
+}
+
+/// Walks a `ServerBatch` frame once without decoding or allocating (Plan/11 §3.4, Plan/10 §7.4): for every
+/// `msgs` entry it calls `each(oneof tag, wire size)`, where the tag is the field number of the `ServerMsg`
+/// oneof (the key of [`crate::SERVER_MSG_NAMES`]) and the wire size is the length of the entry as appended to a
+/// batch (key + length prefix + body, the length of the [`EncodedMsg`]). The `server_frame` tail and any other
+/// top-level field are skipped by wire type; an entry that carries no message (only an `obj_id`) is not
+/// reported. Reading stops at the first malformed byte (a truncated key, length or entry, a group, field 0);
+/// the entries reported up to there are a prefix of the real ones. Returns the number of entries reported.
+/// Never panics; the oneof tag is not checked against the table (a tag outside it is the caller's to ignore).
+pub fn scan_batch(frame: &[u8], mut each: impl FnMut(u32, usize)) -> usize {
+    let mut rest = frame;
+    let mut reported = 0usize;
+    while !rest.is_empty() {
+        let before = rest.len();
+        let Some((field, wire)) = scan_key(&mut rest) else {
+            break;
+        };
+        if field == BATCH_MSGS_TAG && wire == WIRE_LEN {
+            let Some(len) = scan_len(&mut rest) else {
+                break;
+            };
+            let Some(body) = rest.get(..len) else { break };
+            let size = before - rest.len() + len;
+            match scan_oneof_tag(body) {
+                Ok(Some(tag)) => {
+                    each(tag, size);
+                    reported += 1;
+                }
+                Ok(None) => {}
+                Err(()) => break,
+            }
+            if scan_advance(&mut rest, len).is_none() {
+                break;
+            }
+        } else if scan_skip(&mut rest, wire).is_none() {
+            break;
+        }
+    }
+    reported
+}
+
 /// Why a frame was rejected. Nothing is ever zero-filled or truncated (PL-024).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

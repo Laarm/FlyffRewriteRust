@@ -138,6 +138,11 @@ export class NullSim implements SimBridge {
     return undefined;
   }
 
+  // ---- render-trails (task render-trails, WP-REND-31)
+  forcePath(): Float32Array | undefined {
+    return undefined;
+  }
+
   cameraCheckBound(eye: Vec3): CameraBound {
     return { crash: false, out: eye, len: 0 };
   }

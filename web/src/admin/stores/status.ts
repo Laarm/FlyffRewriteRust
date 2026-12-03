@@ -24,7 +24,7 @@ export interface ServerStatus {
   readonly players: number;
   readonly sessions: Readonly<Record<string, number>>;
   readonly running: boolean;
-  /** Present once WP-AUTH-18 (maintenance mode) lands. */
+  /** The maintenance mode is on (`LobbyCore::maintenance`, WP-AUTH-18); always present in a status tick. */
   readonly maintenance?: boolean;
 }
 

@@ -255,6 +255,7 @@ fn is_big_admin_body(path: &str) -> bool {
     path == "/admin/api/grants/v2"
         || path == "/admin/api/templates"
         || path.starts_with("/admin/api/templates/")
+        || path == "/admin/api/content/quiz/import"
 }
 
 /// Layer 7: `/api/*` and `/admin/api/*` accept 16 KiB (the basket and import routes 256 KiB), every other route

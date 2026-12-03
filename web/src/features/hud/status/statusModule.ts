@@ -17,6 +17,8 @@ import { createStatusView } from './view';
 import { type TargetEnv, targetFrameModel, type TargetInput } from '../targetFrame/model';
 import { targetInputOf, type TargetOverrides } from '../targetFrame/input';
 import { TargetFrame, TargetFrameState } from '../targetFrame/TargetFrame';
+// ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+import { gmInspectOf, playerInfoLine } from '../../gm/inspect';
 
 /** The target frame is recomputed at most this often (the HP gauge needs no more). */
 export const TARGET_PERIOD_MS = 66;
@@ -117,9 +119,16 @@ export const statusModule: FeatureModule = {
         viewerLevel: s.level,
         additional: ctx.features.features.additional_target_info,
         width: ui?.scaler.get().virtual.width ?? 1024,
+        // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49): the player line comes from the `MoverFocusNtf` reply (empty until it arrived)
         gmInfo: (t) =>
           t.player
-            ? ''
+            ? playerInfoLine(fc.texts, {
+                hp: t.hp,
+                maxHp: t.maxHp,
+                level: t.level,
+                reply: gmInspectOf(ctx).reply(ctx.entities.get(t.id)?.idPlayer ?? 0),
+                expTable: ctx.data?.bundle('tables')?.exp.character,
+              })
             : formatTid(fc.texts, TID_GAME_SELECT_OBJECT_INFORMATION_MONSTER, [t.hp, t.maxHp]),
       };
       target.set(targetFrameModel(input, env));

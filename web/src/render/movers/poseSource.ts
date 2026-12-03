@@ -14,8 +14,11 @@ import { rows3ToMatrix4 } from '../space';
 import { ATTACH_FLOATS, attachRecordFromSkeleton } from './attachments';
 import {
   FLOATS_PER_MATRIX,
+  FLOATS_PER_ROW,
+  MATRICES_PER_ROW,
   PaletteTexture,
   rowsForFloats,
+  rowsForMatrices,
   type PaletteHost,
 } from './PaletteTexture';
 import type { SkeletonRender } from './skeleton';
@@ -96,6 +99,13 @@ export interface PoseSource {
   readonly paletteMatrices: number;
   /** Bytes uploaded by the last frame (`stats.paletteBytes`). */
   readonly paletteBytes: number;
+  // ---- render-tiers (task render-tiers, WP-REND-35): the held pose of the pose LOD (sources without one omit these)
+  /** Keeps (`true`) or drops (`false`) the last pose of mover `id`, so that it can be drawn on a frame the sim does not pose it. */
+  setHold?(id: number, on: boolean): void;
+  /** `true` while mover `id` is held AND a held copy is fresh enough to be drawn on the next unposed frame. */
+  holds?(id: number): boolean;
+  /** Drops every hold (a world change). */
+  clearHolds?(): void;
 }
 
 // ---- M1: the bind pose ------------------------------------------------------------------------------------
@@ -252,6 +262,15 @@ export class SimPoseSource implements PoseSource {
   private views: RenderViewViews | null = null;
   private readonly index = new Map<number, number>();
   private matrices = 0;
+  // ---- render-tiers (WP-REND-35): the held pose
+  /** Movers whose last pose is kept; the value is the newest copy (`null` until a posed frame was seen). */
+  private readonly held = new Map<number, HoldCopy | null>();
+  /** Views taken so far (the age of a copy is counted in views). */
+  private viewSeq = 0;
+  /** Held movers appended to the palette area of the current view: id -> the matrix index of the appended copy. */
+  private readonly appended = new Map<number, number>();
+  private extraMatrices = 0;
+  private staging = new Float32Array(0);
 
   constructor(
     private readonly sim: Pick<SimWorldHandle, 'render_view'>,
@@ -306,6 +325,7 @@ export class SimPoseSource implements PoseSource {
   /** Takes an already acquired view (tests, a caller that owns the `render_view` call). */
   useView(v: RenderViewViews): RenderViewViews {
     this.views = v;
+    this.viewSeq++;
     const h = v.header;
     this.index.clear();
     for (let i = 0; i < h.moverCount; i++) {
@@ -313,8 +333,123 @@ export class SimPoseSource implements PoseSource {
     }
     this.matrices = Math.floor(h.paletteFloats / FLOATS_PER_MATRIX);
     const rows = Math.max(h.paletteRows, rowsForFloats(h.paletteFloats));
+    // ---- render-tiers: held movers that are not posed in this view get their copy behind the view's rows
+    this.appended.clear();
+    this.extraMatrices = 0;
+    if (this.held.size > 0) this.holdFrame(v, rows);
+    const extraRows = rowsForMatrices(this.extraMatrices);
+    if (extraRows > 0 && !this.texture.ensureRows(rows + extraRows)) {
+      // the texture cannot hold the copies (context lost, maximum height): those movers are not drawn this frame
+      this.appended.clear();
+      this.extraMatrices = 0;
+    }
     if (rows > 0) this.texture.upload(v.f32, h.paletteOff, rows);
+    if (this.extraMatrices > 0) {
+      this.texture.uploadAt(rows, this.staging, 0, rowsForMatrices(this.extraMatrices), rows > 0);
+      this.matrices += this.extraMatrices;
+    }
     return v;
+  }
+
+  // ---- render-tiers (task render-tiers, WP-REND-35): the held pose of the pose LOD ----------------------------------------------
+
+  /**
+   * Keeps (`on`) or drops the last pose of mover `id`. The sim poses only the movers that are flagged visible and the render view gives
+   * the others no palette (`client/view.rs`), so a mover that the pose LOD leaves unposed for a frame would not be drawn. A held mover's
+   * palette, attachment record and flags are copied on every view that poses it and appended behind the view's palette rows on a view
+   * that does not; `read` then answers with the live world matrix and motion fields but the held palette.
+   */
+  setHold(id: number, on: boolean): void {
+    if (on) {
+      if (!this.held.has(id)) this.held.set(id, null);
+    } else {
+      this.held.delete(id);
+    }
+  }
+
+  /** `true` while `id` is held and its copy is young enough to be drawn on the next view that does not pose it. */
+  holds(id: number): boolean {
+    const copy = this.held.get(id);
+    return copy !== undefined && copy !== null && this.viewSeq - copy.seq < MAX_HOLD_AGE_VIEWS;
+  }
+
+  /** Drops every hold (a world change, `dispose`). */
+  clearHolds(): void {
+    this.held.clear();
+    this.appended.clear();
+    this.extraMatrices = 0;
+  }
+
+  /** Movers held now (probe, tests). */
+  get heldCount(): number {
+    return this.held.size;
+  }
+
+  /** Held movers drawn from their copy in the current view (probe, tests). */
+  get heldDrawn(): number {
+    return this.appended.size;
+  }
+
+  /** Captures the copies of the held movers that are posed in `v` and appends those that are not (see {@link setHold}). */
+  private holdFrame(v: RenderViewViews, viewRows: number): void {
+    const h = v.header;
+    for (const [id, copy] of [...this.held]) {
+      const i = this.index.get(id);
+      if (i === undefined) {
+        this.held.delete(id); // left the view: a stale palette is never drawn
+        continue;
+      }
+      const at = h.moversOff + i * RENDER_VIEW.MOVER_STRIDE;
+      const flags = v.u32[at + MV.flags] ?? 0;
+      const base = v.u32[at + MV.paletteIndex] ?? NO_PALETTE;
+      const bones = v.u32[at + MV.boneCount] ?? 0;
+      const from = h.paletteOff + base * FLOATS_PER_MATRIX;
+      const floats = bones * FLOATS_PER_MATRIX;
+      if (base !== NO_PALETTE && bones > 0 && from + floats <= v.f32.length) {
+        // posed in this view: refresh the copy
+        const c: HoldCopy = copy ?? {
+          palette: new Float32Array(0),
+          boneCount: 0,
+          attach: null,
+          flags: 0,
+          seq: 0,
+        };
+        if (c.palette.length !== floats) c.palette = new Float32Array(floats);
+        c.palette.set(v.f32.subarray(from, from + floats));
+        c.boneCount = bones;
+        c.flags = flags;
+        c.seq = this.viewSeq;
+        const attachIndex = v.u32[at + MV.attachIndex] ?? NO_PALETTE;
+        const attachAt = h.attachOff + attachIndex * RENDER_VIEW.ATTACH_STRIDE;
+        if (
+          attachIndex !== NO_PALETTE &&
+          (flags & MOVER_FLAGS.HAS_ATTACH) !== 0 &&
+          attachAt + RENDER_VIEW.ATTACH_STRIDE <= v.f32.length
+        ) {
+          c.attach ??= new Float32Array(RENDER_VIEW.ATTACH_STRIDE);
+          c.attach.set(v.f32.subarray(attachAt, attachAt + RENDER_VIEW.ATTACH_STRIDE));
+        } else {
+          c.attach = null;
+        }
+        this.held.set(id, c);
+      } else if (copy !== null && this.viewSeq - copy.seq <= MAX_HOLD_AGE_VIEWS) {
+        // not posed in this view: its copy goes behind the view's rows
+        const used = (this.extraMatrices + copy.boneCount) * FLOATS_PER_MATRIX;
+        this.ensureStaging(used);
+        this.staging.set(copy.palette, this.extraMatrices * FLOATS_PER_MATRIX);
+        this.appended.set(id, viewRows * MATRICES_PER_ROW + this.extraMatrices);
+        this.extraMatrices += copy.boneCount;
+      }
+    }
+  }
+
+  /** Makes the staging buffer hold `floats` (whole palette rows, grown only). */
+  private ensureStaging(floats: number): void {
+    const need = Math.ceil(floats / FLOATS_PER_ROW) * FLOATS_PER_ROW;
+    if (this.staging.length >= need) return;
+    const grown = new Float32Array(Math.max(need, this.staging.length * 2));
+    grown.set(this.staging);
+    this.staging = grown;
   }
 
   read(id: number, out: MoverPoseFrame): boolean {
@@ -355,6 +490,26 @@ export class SimPoseSource implements PoseSource {
     out.state = v.u32[at + MV.state] ?? 0;
     out.frameCur = v.f32[at + MV.frameCur] ?? 0;
     out.currentHeight = v.f32[at + MV.currentHeight] ?? 0;
+    // ---- render-tiers: a held mover that the view does not pose is drawn with its held pose (live world matrix, position, motion)
+    const heldBase = this.appended.size > 0 ? this.appended.get(id) : undefined;
+    const copy = heldBase === undefined ? undefined : this.held.get(id);
+    if (heldBase !== undefined && copy) {
+      out.flags =
+        (out.flags & ~POSE_FLAGS) |
+        (copy.flags & (MOVER_FLAGS.HAS_POSE | MOVER_FLAGS.HAS_ATTACH)) |
+        MOVER_FLAGS.VISIBLE;
+      out.paletteBase = heldBase;
+      out.boneCount = copy.boneCount;
+      out.palette = copy.palette;
+      out.paletteOffset = 0;
+      if (copy.attach !== null && (copy.flags & MOVER_FLAGS.HAS_ATTACH) !== 0) {
+        out.attach = copy.attach;
+        out.attachOffset = 0;
+      } else {
+        out.attach = null;
+        out.attachOffset = 0;
+      }
+    }
     return true;
   }
 
@@ -369,6 +524,24 @@ export class SimPoseSource implements PoseSource {
   dispose(): void {
     this.texture.dispose();
     this.index.clear();
+    this.clearHolds();
     this.views = null;
   }
+}
+
+/** A held copy is drawn for at most this many views after the view that posed the mover. */
+export const MAX_HOLD_AGE_VIEWS = 4;
+
+/** The flag bits a held copy answers for (the rest are live: fly, dead, active, lagging, pending land, preview). */
+const POSE_FLAGS = MOVER_FLAGS.VISIBLE | MOVER_FLAGS.HAS_POSE | MOVER_FLAGS.HAS_ATTACH;
+
+/** The last posed state of a held mover (see {@link SimPoseSource.setHold}). */
+interface HoldCopy {
+  palette: Float32Array;
+  boneCount: number;
+  /** The attachment record (`ATTACH_STRIDE` floats), `null` when the mover had none. */
+  attach: Float32Array | null;
+  flags: number;
+  /** The view counter of the view that posed it. */
+  seq: number;
 }

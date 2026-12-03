@@ -24,9 +24,13 @@
 //! | a `todo` row without a parsable milestone | error |
 //! | a `todo` row that already has a marker (run `--sync-sites`) | warning |
 //! | a marker on a `dropped` row | warning |
+//! | a waiver (`ui_send_waivers.csv`) for a name that is no row, for a row that is not `todo`, with an empty reason or `ref`, a second waiver of one name, or for a row that has a marker | error |
+//!
+//! A *waived* row is a `todo` row that the client never sends on purpose (the packet is live, the decision is recorded in
+//! ADR-024 and `proto/legacy/ui_send_waivers.csv`): it is not due, whatever the milestone, and the report lists it.
 
 use crate::checks::{Finding, Severity};
-use crate::csv::{SiteStatus, UiSite};
+use crate::csv::{SiteStatus, UiSite, Waiver};
 use crate::import::milestone_rank;
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -41,6 +45,8 @@ pub const ERROR_FROM_MILESTONE: u32 = 8;
 pub const SUGGEST_DISTANCE: usize = 3;
 /// The repository-relative name of the sites file in finding locations.
 const SITES_FILE: &str = "proto/legacy/ui_send_sites.csv";
+/// The repository-relative name of the waivers file in finding locations.
+const WAIVERS_FILE: &str = "proto/legacy/ui_send_waivers.csv";
 
 /// One marker line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,6 +306,22 @@ pub struct Summary {
     pub todo_by_milestone: BTreeMap<String, usize>,
     /// The names of the `todo` rows without a marker that are due by the current milestone, per milestone.
     pub due: BTreeMap<String, Vec<String>>,
+    /// The `todo` rows that carry a valid waiver, in the order of the sites file.
+    pub waived: Vec<WaivedRow>,
+}
+
+/// A `todo` row with a valid waiver (ADR-024 "Waived send functions").
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct WaivedRow {
+    /// The `send_fn` of the row.
+    pub send_fn: String,
+    /// The milestone of the row.
+    pub milestone: String,
+    /// Why the client never sends it.
+    pub reason: String,
+    /// The ledger or feature-matrix ids of the decision.
+    #[serde(rename = "ref")]
+    pub ref_id: String,
 }
 
 impl Summary {
@@ -327,12 +349,112 @@ fn finding(
     }
 }
 
-/// Rule C9 over the rows and the markers of a scan; `current` is the rank of the current milestone
+/// Rule C9 over the rows and the markers of a scan, without waivers; `current` is the rank of the current milestone
 /// (`PROTO_STUB_MAX_MILESTONE`, else `current_milestone` of `docs/wp-status.toml`).
 pub fn check(sites: &[UiSite], markers: &Markers, current: u32) -> (Summary, Vec<Finding>) {
+    check_with_waivers(sites, markers, current, &[])
+}
+
+/// The findings about the waiver file itself, and the names of the valid waivers (those that take a row out of the
+/// due list). A waiver is invalid when it names no row, names a row that is not `todo` (stale: the row is `done` or
+/// `dropped`), has an empty reason or `ref`, repeats a name, or names a row that has a marker (remove the waiver).
+fn judge_waivers<'a>(
+    sites: &[UiSite],
+    names: &BTreeSet<&str>,
+    waivers: &'a [Waiver],
+    out: &mut Vec<Finding>,
+) -> BTreeMap<&'a str, &'a Waiver> {
+    let mut valid: BTreeMap<&str, &Waiver> = BTreeMap::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let bad = |out: &mut Vec<Finding>, w: &Waiver, line: usize, detail: String| {
+        out.push(finding(
+            Severity::Error,
+            &w.send_fn,
+            detail,
+            Some(format!("{WAIVERS_FILE}:{line}")),
+        ));
+    };
+    for (i, w) in waivers.iter().enumerate() {
+        let line = i + 2;
+        let Some(site) = sites.iter().find(|s| s.send_fn == w.send_fn) else {
+            let hint = match nearest(&w.send_fn, sites.iter().map(|s| s.send_fn.as_str())) {
+                Some(near) => format!("; did you mean `{near}`?"),
+                None => String::new(),
+            };
+            bad(
+                out,
+                w,
+                line,
+                format!(
+                    "the waiver names `{}`, which is not a send_fn of ui_send_sites.csv{hint}",
+                    w.send_fn
+                ),
+            );
+            continue;
+        };
+        if !seen.insert(w.send_fn.as_str()) {
+            bad(
+                out,
+                w,
+                line,
+                format!("`{}` is waived twice: keep one row", w.send_fn),
+            );
+            continue;
+        }
+        if w.reason.trim().is_empty() || w.ref_id.trim().is_empty() {
+            bad(
+                out,
+                w,
+                line,
+                format!(
+                    "the waiver of `{}` needs a reason and a ref (the ledger or feature-matrix ids that carry the decision)",
+                    w.send_fn
+                ),
+            );
+            continue;
+        }
+        if site.status != SiteStatus::Todo {
+            bad(
+                out,
+                w,
+                line,
+                format!(
+                    "the waiver of `{}` is stale: the row is `{}`, only a `todo` row can be waived (remove the waiver)",
+                    w.send_fn,
+                    site.status.tag()
+                ),
+            );
+            continue;
+        }
+        if names.contains(w.send_fn.as_str()) {
+            bad(
+                out,
+                w,
+                line,
+                format!(
+                    "`{}` is waived but a `// legacy-send:` marker exists: a send function is either sent or waived (remove the waiver and run --sync-sites)",
+                    w.send_fn
+                ),
+            );
+            continue;
+        }
+        valid.insert(w.send_fn.as_str(), w);
+    }
+    valid
+}
+
+/// Rule C9 over the rows, the markers and the waivers (`ui_send_waivers.csv`); `current` as in [`check`]. A `todo` row
+/// with a valid waiver is not due and is listed in [`Summary::waived`].
+pub fn check_with_waivers(
+    sites: &[UiSite],
+    markers: &Markers,
+    current: u32,
+    waivers: &[Waiver],
+) -> (Summary, Vec<Finding>) {
     let mut out = Vec::new();
     let names = markers.names();
     let rows: BTreeSet<&str> = sites.iter().map(|s| s.send_fn.as_str()).collect();
+    let valid = judge_waivers(sites, &names, waivers, &mut out);
     let mut s = Summary {
         ran: true,
         current_milestone: format!("M{current}"),
@@ -435,6 +557,16 @@ pub fn check(sites: &[UiSite], markers: &Markers, current: u32) -> (Summary, Vec
                     ),
                     row_loc,
                 ));
+            }
+            SiteStatus::Todo if valid.contains_key(site.send_fn.as_str()) => {
+                if let Some(w) = valid.get(site.send_fn.as_str()) {
+                    s.waived.push(WaivedRow {
+                        send_fn: site.send_fn.clone(),
+                        milestone: site.milestone.clone(),
+                        reason: w.reason.clone(),
+                        ref_id: w.ref_id.clone(),
+                    });
+                }
             }
             SiteStatus::Todo => {
                 *s.todo_by_milestone.entry(ms.to_owned()).or_default() += 1;

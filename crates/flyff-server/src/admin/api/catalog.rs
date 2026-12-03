@@ -251,6 +251,8 @@ pub static CATALOG: &[RouteSpec] = &[
         ActWorld,
         "WP-ADMIN-31",
     ),
+    // the cut `SetSpawnScale` (a MAY item): catalogued and left UNMOUNTED on purpose, `501 needs_feature WP-ADMIN-31`
+    post("/admin/api/spawns/{region}/scale", ActWorld, "WP-ADMIN-31"),
     // ---- communication (WP-ADMIN-27) ----
     get("/admin/api/notices", ActBroadcast, "WP-ADMIN-27"),
     post("/admin/api/notices", ActBroadcast, "WP-ADMIN-27"),
@@ -286,7 +288,7 @@ pub static CATALOG: &[RouteSpec] = &[
     get("/admin/api/status", ViewDashboard, "WP-OPS-09"),
     post("/admin/api/console", ActServer, "WP-OPS-09"),
     get("/admin/api/sessions", ViewPlayers, "WP-OPS-09"),
-    get("/admin/api/netstats", ActServer, "WP-OPS-18"),
+    get("/admin/api/netstats", ViewPlayers, "WP-OPS-18"),
     post("/admin/api/reload", ActServer, "WP-OPS-09"),
     get("/admin/api/reload", ActServer, "WP-OPS-16"),
     post("/admin/api/shutdown", ActServer, "WP-OPS-09"),

@@ -3,6 +3,7 @@
 // the screen state machine is `app/authActions.ts`. Layering rules: eslint/rules.js.
 export {
   fetchBootstrap,
+  fetchServerStatus,
   isLobbyFailure,
   login,
   MALFORMED_CODE,

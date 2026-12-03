@@ -23,6 +23,8 @@ import { COMMON_SFX } from './sfx/common';
 import { asProjectileView, asWaterMovers } from './sfx/views';
 import { WaterFx } from './sfx/waterFx';
 import { SfxEffects } from './sfx/Effects';
+// ---- render-trails (task render-trails, WP-REND-31/32/33)
+import { SPARK_TICKS } from './sfx/ParticleMng';
 // ---- render-audio-m7 (WP-REND-27)
 import { EventBalloons } from './movers/eventBalloon';
 import { Papering, type PaperingRequest } from './objects/papering';
@@ -33,9 +35,13 @@ import { SfxRenderer } from './sfx/SfxRenderer';
 import { SfxSystem, type SfxCatalog } from './sfx/SfxSystem';
 import { SfxTextures } from './sfx/SfxTextures';
 import type { SkillFxHooks } from './sfx/classSpec';
-import type { YoyoHooks } from './sfx/yoyo';
+import { type YoyoHooks, yoyoFlightModel } from './sfx/yoyo';
 import { FrameWorld } from './sfx/worldQuery';
 import { BlobShadows } from './shadows/BlobShadows';
+// ---- render-env (doc 41 §13.2, task render-env)
+import { QuestArrow, type QuestArrowLabel, type QuestArrowState } from './objects/questArrow';
+import { isGuildHouseWorld } from './shadows/receivers';
+import { ShadowMap, type ShadowMapProbe } from './shadows/ShadowMap';
 import { HighlightTwins } from './movers/HighlightTwins';
 import { MoverBatcher, type MoverSimSink } from './movers/MoverBatcher';
 import { MoverInstancer } from './movers/MoverInstancer';
@@ -56,7 +62,27 @@ import { ModelCache } from './objects/ModelCache';
 import { ModelInstance, type ModelInstanceOptions } from './objects/ModelInstance';
 import { PassPipeline, scenePass } from './passes';
 import type { SkyProbe } from './sky/Sky';
-import { DEFAULT_RENDER_OPTIONS, type RenderOptions } from './quality';
+import {
+  DEFAULT_RENDER_OPTIONS,
+  diffRenderOptions,
+  sanitizeRenderOptions,
+  type RenderOptions,
+} from './quality';
+// ---- render-tiers (task render-tiers, WP-REND-35)
+import {
+  applyRenderOptions,
+  applyTargets,
+  type ApplyTargetName,
+  type RenderApplyTargets,
+} from './optionsApply';
+import {
+  readPlatform,
+  recommendTier,
+  TierRecommender,
+  type NavigatorLike,
+  type TierAdvice,
+  type TierRecommendation,
+} from './recommend';
 import {
   renderCounters,
   StatsCollector,
@@ -182,6 +208,15 @@ class RendererFx extends StubRenderFx {
   }
   meleeSparks(attacker: number, option: number): void {
     this.effects()?.sparks.hit(attacker, option);
+    // ---- render-trails: the sword trail stands still during the hit pause (the same 5 ticks as the sparks)
+    this.effects()?.swordTrails.hitPause(attacker, SPARK_TICKS);
+  }
+  // ---- render-trails (WP-REND-31)
+  swordTrail(id: number, o: { hitSlow: boolean; option: number; loop: boolean }): void {
+    this.effects()?.swordTrails.start(id, o);
+  }
+  swordTrailClear(id: number): void {
+    this.effects()?.swordTrails.clear(id);
   }
   skillYoyo(src: number, target: number, sfxId: number, hands: readonly (0 | 1)[]): void {
     this.effects()?.yoyo.launch(src, target, sfxId, hands);
@@ -222,6 +257,22 @@ export interface SfxAssets {
   readonly models?: Pick<ModelProvider, 'model'>;
   /** Called when the SFX runtime is detached (the source releases its handles). */
   readonly dispose?: () => void;
+  // ---- render-trails (task render-trails, WP-REND-31/32/33): read lazily on every use, a missing one means "not available yet"
+  /** `SimBridge.forcePath`: the sword-trail samples of the sim (`undefined` without the export). */
+  readonly forcePath?: (
+    id: number,
+    grip: number,
+    hitSlow: boolean,
+    force: readonly [number, number, number, number, number, number],
+  ) => Float32Array | undefined;
+  /** `features.trails`: the colourful character trails. */
+  readonly trails?: () => boolean;
+  /** The item properties the enchant selection reads (`dwSfxElemental`, `dwReferStat1`, `dwItemKind3`); `undefined` for an unknown item. */
+  readonly itemProp?: (
+    itemId: number,
+  ) => { sfxElemental: number; referStat1: number; kind3: number } | undefined;
+  /** The enchant tables of the `item-ext` bundle; `undefined` while it is not loaded (no enchant effect yet). */
+  readonly enchant?: () => { limit_level: number[]; level_scale: number[][] } | undefined;
 }
 
 /** A texture loader that has no assets (every texture is "missing" and renders white). */
@@ -273,6 +324,9 @@ export interface WorldRendererOptions extends DeviceOptions {
   readonly fxWrap?: (base: RenderFx) => RenderFx;
   /** `[0, 1)` source of the weather particles (default `Math.random`; the specs seed it). */
   readonly rand?: () => number;
+  // ---- render-tiers (task render-tiers, WP-REND-35)
+  /** Told ONCE when the frame time, the VRAM budget or the overload latch says the tier is too high (advice, never applied by itself). */
+  readonly onTierRecommendation?: (recommendation: TierRecommendation) => void;
 }
 
 /** The renderer of doc 41. */
@@ -310,6 +364,21 @@ export class WorldRenderer implements WorldRendererApi {
   private moversRef: MoverBatcher | null = null;
   private poseRef: SimPoseSource | null = null;
   private shadowsRef: BlobShadows | null = null;
+  // ---- render-env (doc 41 §13.2, task render-env): the projected shadow map (options 0 and 1 of the shadow setting)
+  private shadowMapRef: ShadowMap | null = null;
+  private readonly unavailableListeners = new Set<() => void>();
+  // ---- render-tiers (task render-tiers, WP-REND-35): the frame-time event and the device advice
+  private readonly recommender = new TierRecommender();
+  private announced: TierRecommendation | null = null;
+  private deviceAdvice: TierAdvice | null = null;
+  /** A world was set and the recommender enters it with the time of the next frame (the frame clock is the loop's, not ours). */
+  private enterPending = false;
+  private lastFrameMs = 0;
+  /** GL targets of option changes made while the context was lost; they run after the restore. */
+  private deferredTargets: ApplyTargetName[] = [];
+  // ---- render-env (doc 41 §19, task render-env): the 3-D destination arrow
+  private questArrowRef: QuestArrow | null = null;
+  private questArrowState: QuestArrowState | null = null;
   private instancerRef: MoverInstancer | null = null;
   private pickRef: PickSupport | null = null;
   private moverAssets: MoverAssets | null = null;
@@ -374,6 +443,14 @@ export class WorldRenderer implements WorldRendererApi {
     // the whole graph in every frame
     this.scene.matrixAutoUpdate = false;
     this.scene.matrixWorldAutoUpdate = false;
+    // ---- render-env (doc 41 §13.2): the shadow map pass (after the clear, before the sky); it does nothing without a map
+    this.passes.register({
+      name: 'shadowMap',
+      enabled: true,
+      render: (ctx) => {
+        this.shadowMapRef?.render(ctx);
+      },
+    });
     this.passes.register(scenePass('opaque', 'opaque', true));
     this.passes.register(scenePass('blended', 'blended', true));
     this.passes.register(scenePass('translucent', 'translucent', true));
@@ -425,11 +502,17 @@ export class WorldRenderer implements WorldRendererApi {
   /** Creates the device and the caches on `canvas`. Throws `RenderUnsupportedError` without WebGL2. */
   init(canvas: HTMLCanvasElement, opts: RenderOptions, feat: ClientFeatureConfig): Promise<void> {
     if (this.deviceRef) return Promise.reject(new Error('WorldRenderer.init() ran twice'));
-    this.optionsState = { ...opts };
+    // ---- render-tiers: the renderer's own guard (the options store already normalises its section)
+    this.optionsState = sanitizeRenderOptions(opts);
     this.features = feat;
-    const device = new RenderDevice(canvas, { ...this.config, options: this.optionsState });
+    const device = new RenderDevice(canvas, {
+      ...this.config,
+      options: this.optionsState,
+      ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
+    });
     this.deviceRef = device;
-    this.collector.stats.tier = opts.tier;
+    this.collector.stats.tier = this.optionsState.tier;
+    this.recommender.setTier(this.optionsState.tier);
     const textures = new TextureCache({
       renderer: device.textureHost,
       caps: device.caps,
@@ -449,17 +532,34 @@ export class WorldRenderer implements WorldRendererApi {
       neutralReflect: () => textures.solidTexture([64, 64, 64, 255]),
     });
     this.materialsRef.setEnvironment(this.envState);
+    // ---- render-env (doc 41 §13.2): the shadow map is created on first use; the target dies with the context
+    this.shadowMapRef = new ShadowMap({
+      device,
+      scene: this.scene,
+      env: this.materialsRef.env,
+      accounting: this.accounting,
+      ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
+    });
+    this.shadowMapRef.onUnavailable(() => {
+      for (const fn of [...this.unavailableListeners]) fn();
+    });
     const pool = new TerrainTexturePool({
       renderer: device.textureHost,
       caps: device.caps,
       loader: { load: (req) => this.textureLoader.load(req) },
       uploads: this.uploads,
       accounting: this.accounting,
+      // ---- render-tiers: the live anisotropy and full-chain option
+      options: () => ({
+        fullMips: this.optionsState.fullMips,
+        anisotropy: this.optionsState.anisotropy,
+      }),
       ...(this.config.onMissingTexture ? { onMissing: this.config.onMissingTexture } : {}),
       ...(this.config.checkErrors !== undefined ? { checkErrors: this.config.checkErrors } : {}),
     });
     this.terrainPoolRef = pool;
     device.onContextLost(() => {
+      this.shadowMapRef?.release();
       textures.onContextLost();
       pool.onContextLost();
       this.poseRef?.onContextLost();
@@ -472,7 +572,15 @@ export class WorldRenderer implements WorldRendererApi {
       pool.onContextRestored();
       this.worldSceneRef?.onContextRestored();
       this.collector.stats.contextRestored = device.contextRestored;
+      // ---- render-tiers: the GL work of option changes made while the context was lost
+      if (this.deferredTargets.length > 0) {
+        const names = this.deferredTargets;
+        this.deferredTargets = [];
+        applyTargets(names, this.optionsState, this.renderApplyTargets());
+      }
     });
+    // ---- render-tiers: the device advice, once (the caps and the platform are known now)
+    this.deviceAdvice = this.computeDeviceAdvice(device, canvas);
     this.rebuildWorld();
     device.resize(
       canvas.clientWidth || canvas.width || 1,
@@ -491,11 +599,52 @@ export class WorldRenderer implements WorldRendererApi {
     this.device.resize(cssWidth, cssHeight);
   }
 
-  /** `RenderOptions` changed (options store). */
-  setOptions(opts: RenderOptions): void {
-    this.optionsState = { ...opts };
-    this.collector.stats.tier = opts.tier;
-    this.device.setOptions(this.optionsState);
+  /**
+   * `RenderOptions` changed (options store). Sanitises, diffs against the options in force and applies ONLY what changed through
+   * `applyRenderOptions` (`optionsApply.ts`): each target at most once, each in its own try/catch. An identical set does nothing. While
+   * the context is lost the options are stored and the GL work waits for the restore. Everything else the consumers read per frame.
+   */
+  setOptions(raw: RenderOptions): void {
+    const next = sanitizeRenderOptions(raw);
+    const changed = diffRenderOptions(this.optionsState, next);
+    if (changed.length === 0) return;
+    this.optionsState = next;
+    this.collector.stats.tier = next.tier;
+    if (!this.deviceRef) return; // before `init`: `init` takes the options it is given
+    const result = applyRenderOptions(changed, next, this.renderApplyTargets(), {
+      glLost: this.deviceRef.isLost,
+    });
+    for (const name of result.deferred) {
+      if (!this.deferredTargets.includes(name)) this.deferredTargets.push(name);
+    }
+  }
+
+  /** The actions an option change needs (see `optionsApply.ts`); closures over the live objects, resolved at the call. */
+  private renderApplyTargets(): RenderApplyTargets {
+    return {
+      tier: (n) => {
+        this.recommender.setTier(n.tier);
+      },
+      particles: () => {
+        this.sfxEffectsRef?.syncOptions();
+      },
+      device: (n) => {
+        this.device.setOptions(n);
+      },
+      anisotropy: () => {
+        this.texturesRef?.reapplyOptions();
+        this.terrainPoolRef?.reapplyAnisotropy();
+      },
+      fullMips: () => {
+        // resident textures are re-loaded; the terrain pool applies the chain to buckets allocated from now on
+        this.texturesRef?.reapplyOptions();
+      },
+      failed: (target, error) => {
+        this.config.onWorldLog?.(
+          `the ${target} step of an option change failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      },
+    };
   }
 
   /**
@@ -505,8 +654,13 @@ export class WorldRenderer implements WorldRendererApi {
    */
   setWorld(w: WorldRenderDesc | null): void {
     this.world = w;
+    // ---- render-tiers: a world starts the warm-up of the frame-time event (with the clock of its first frame); none pauses it
+    this.enterPending = w !== null;
+    if (w === null) this.recommender.enterWorld(null);
     // the sim of the old world is gone: every mover (and what the sim was told about it) starts over
     this.moversRef?.reset();
+    // ---- render-env: the map of the old world is freed (a new world creates its own at first use)
+    this.shadowMapRef?.release();
     this.highlight.clear();
     this.sfxRef?.clear();
     this.bossRef?.clear();
@@ -552,6 +706,14 @@ export class WorldRenderer implements WorldRendererApi {
       staticSfx: () => this.staticSfxSink,
       // the animated static objects are decor entries of the sim (WP-REND-23; the movers may attach after the world)
       decor: () => this.moverAssets?.decor,
+      // ---- render-env: the option in force (2 while the shadow map cannot be created)
+      shadowOption: () => this.effectiveShadowOption(),
+      // ---- render-tiers: the residency trim says whether the referenced resources alone exceed the VRAM budget
+      onVramOver: (over) => {
+        this.collector.stats.vramOver = over;
+        this.recommender.setVramOver(over, this.lastFrameMs);
+        this.announceRecommendation();
+      },
       ...(this.config.rand ? { rand: this.config.rand } : {}),
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
@@ -641,10 +803,21 @@ export class WorldRenderer implements WorldRendererApi {
   draw(frame: FrameInput): void {
     if (this.disposed) return;
     const device = this.device;
-    if (device.isLost) return;
+    if (device.isLost) {
+      this.recommender.skipFrame(); // a lost context is not a frame time
+      return;
+    }
     const t0 = performance.now();
+    // ---- render-tiers: the world was entered with the clock of this frame
+    this.lastFrameMs = frame.nowMs;
+    if (this.enterPending) {
+      this.enterPending = false;
+      this.recommender.enterWorld(frame.nowMs);
+    }
     if (this.config.autoUploads === true) this.runUploads();
     this.cameraRig.update(frame.camera, device.aspect);
+    // ---- render-env (doc 41 §13.2): decide the shadow map of this frame BEFORE the static objects compact (they pick the receivers by it)
+    this.updateShadowMap(frame);
     // the world computes the light of the frame from the game clock (WP-REND-07); without a world the last
     // `setEnvironment` stays in force (dev pages)
     const worldEnv = this.worldSceneRef?.update(frame) ?? null;
@@ -655,6 +828,8 @@ export class WorldRenderer implements WorldRendererApi {
       for (const i of this.instances) i.setNight(this.night);
     }
     this.updateMovers(frame);
+    // ---- render-env (doc 41 §19): the destination arrow above the active mover (shown in Madrigal with a destination only)
+    this.questArrowRef?.update(this.questArrowState, frame.activePos ?? null);
     this.lastView = frame.view;
     this.lastEntities = frame.entities;
     this.itemsRef?.update(frame.entities, frame.camera.pos, this.cameraRig.frustum);
@@ -688,7 +863,140 @@ export class WorldRenderer implements WorldRendererApi {
     s.stats.sfxQuads = this.sfxRef?.stats.quads ?? 0;
     s.stats.sfxDropped = this.sfxRef?.stats.dropped ?? 0;
     s.stats.gpuMs = device.gpuTimer?.last ?? null;
-    s.recordCpuMs(performance.now() - t0);
+    const cpuMs = performance.now() - t0;
+    s.recordCpuMs(cpuMs);
+    // ---- render-tiers: `cpuDrawMs + gpuMs` when the GPU timer answers, else the interval between two draws (Plan/41 section 23.3)
+    if (this.world !== null) {
+      this.recommender.observeFrame(
+        frame.nowMs,
+        s.stats.gpuMs === null ? null : cpuMs + s.stats.gpuMs,
+      );
+      this.announceRecommendation();
+    }
+  }
+
+  // ---- render-tiers (task render-tiers, WP-REND-35): the recommendations ---------------------------------------------------------
+
+  /** The device advice (Plan/41 section 23.3): the tier this machine could manage, computed once after `init`. Never applied. */
+  get deviceRecommendation(): TierAdvice | null {
+    return this.deviceAdvice;
+  }
+
+  /** The frame-time / VRAM / overload recommendation once it fired (`null` before; it fires once per renderer). */
+  get lastRecommendation(): TierRecommendation | null {
+    return this.announced;
+  }
+
+  /** The world has been entered long enough for the frame-time event to count (15 s of the loop's clock); `nowMs` defaults to the last frame. */
+  recommendWarm(nowMs: number = this.lastFrameMs): boolean {
+    return this.recommender.warm(nowMs);
+  }
+
+  /** The loop's overload latch turned true after the warm-up (Plan/40 section 10.4): the same advice, once. */
+  reportOverload(nowMs: number = this.lastFrameMs): void {
+    this.recommender.reportOverload(nowMs);
+    this.announceRecommendation();
+  }
+
+  /**
+   * The `render.quality()` probe (render-tiers, WP-REND-35): the options in force, what each consumer applied (read back from the live
+   * consumer, not recomputed from the options), one resident texture read back from its GL object and the recommendations. `null` before
+   * `init`. The backing store of the overlay is `__flyffDebug.overlay.scale()` (the layer belongs to the overlay host).
+   */
+  qualityProbe(): Record<string, unknown> | null {
+    const device = this.deviceRef;
+    if (!device) return null;
+    const scene = this.worldSceneRef;
+    const sky = scene?.sky.probe() ?? null;
+    const lut = device.rampTable();
+    const map = this.shadowMapProbe();
+    const sample = this.texturesRef?.probeSample() ?? null;
+    const planned = this.texturesRef?.appliedOptions() ?? null;
+    const movers = this.moversRef?.appliedOptions ?? null;
+    const pool = this.terrainPoolRef?.info() ?? [];
+    return {
+      options: { ...this.optionsState },
+      applied: {
+        pixelRatio: device.pixelRatio,
+        bufferWidth: device.bufferWidth,
+        bufferHeight: device.bufferHeight,
+        maxSamples: device.caps.maxSamples,
+        msaaSamples: device.appliedSamples,
+        anisotropy: planned?.anisotropy ?? null,
+        fullMips: planned?.fullMips ?? null,
+        maxAnisotropy: device.caps.maxAnisotropy,
+        terrainRanges: scene?.terrain.appliedRanges ? [...scene.terrain.appliedRanges] : null,
+        staticsKey: scene?.statics.appliedKey ?? null,
+        moverDetail: movers?.objectDetail ?? null,
+        poseLod: movers ? (movers.poseLod ? 'active' : 'inactive') : null,
+        skyTextureQuality: sky
+          ? {
+              option: this.optionsState.textureQuality,
+              // the sky and cloud textures the sky holds now (the `_low` variants at 1 and 2 are chosen by `SkyTextures.paths()`)
+              names: Object.keys(sky.textures)
+                .filter((k) => /skybox|cloud/i.test(k))
+                .sort(),
+            }
+          : null,
+        weatherParticles: sky?.weather.particles ?? null,
+        particlesActive: this.sfxEffectsRef?.particles.enabled ?? null,
+        sfx: this.sfxRef?.appliedOptions ?? null,
+        shadow: map
+          ? { requested: map.option, effective: map.effectiveOption, mapAvailable: map.available }
+          : {
+              requested: this.optionsState.shadow,
+              effective: this.effectiveShadowOption(),
+              mapAvailable: this.shadowMapAvailable(),
+            },
+        vramBudgetMb: scene?.budgetMb ?? null,
+        ramp: { first: lut[0] ?? null, mid: lut[128] ?? null, last: lut[255] ?? null },
+        terrainBuckets: pool.map((b) => ({
+          key: b.key,
+          levels: b.levels,
+          anisotropy: b.anisotropy,
+        })),
+        heldPoses: this.poseRef?.heldCount ?? 0,
+        heldDrawn: this.poseRef?.heldDrawn ?? 0,
+      },
+      textures: {
+        sampleAnisotropy: sample?.anisotropy ?? null,
+        sampleLevels: sample?.glLevels ?? sample?.levels ?? null,
+        sampleFileLevels: sample?.fileLevels ?? null,
+        sampleReloading: sample?.reloading ?? null,
+        reloads: this.texturesRef?.reloads ?? 0,
+      },
+      recommendation: { device: this.deviceAdvice, live: this.announced },
+    };
+  }
+
+  private announceRecommendation(): void {
+    const r = this.recommender.result();
+    if (r === null || this.announced !== null) return;
+    this.announced = r;
+    try {
+      this.config.onTierRecommendation?.(r);
+    } catch (error) {
+      this.config.onWorldLog?.(`the tier recommendation handler failed: ${String(error)}`);
+    }
+  }
+
+  private computeDeviceAdvice(device: RenderDevice, canvas: HTMLCanvasElement): TierAdvice {
+    const nav = typeof navigator === 'object' ? (navigator as unknown as NavigatorLike) : undefined;
+    const win = typeof window === 'object' ? window : undefined;
+    // the canvas box when it is laid out, else the screen: the pixels the Medium tier would fill
+    const laidOut = device.cssWidth >= 320 && device.cssHeight >= 240 && canvas.clientWidth > 0;
+    const screen = laidOut
+      ? { width: device.cssWidth, height: device.cssHeight }
+      : win?.screen
+        ? { width: win.screen.width, height: win.screen.height }
+        : undefined;
+    return recommendTier({
+      renderer: device.caps.rendererString,
+      vendor: device.caps.vendorString,
+      software: device.caps.software,
+      maxTextureSize: device.caps.maxTextureSize,
+      platform: readPlatform(nav, screen, win?.devicePixelRatio),
+    });
   }
 
   /** Routed `SimWorld` events (cosmetic kinds are handled by later WPs). */
@@ -790,6 +1098,7 @@ export class WorldRenderer implements WorldRendererApi {
       ...(assets.onAppearanceChanged ? { onAppearanceChanged: assets.onAppearanceChanged } : {}),
       ...(assets.rides ? { rides: assets.rides } : {}),
       options: () => this.optionsState,
+      shadowOption: () => this.effectiveShadowOption(),
       bindView: (view) => {
         const v = view as (RenderViewViews & { valid?: boolean }) | null;
         if (!v || v.valid === false) return false;
@@ -804,6 +1113,13 @@ export class WorldRenderer implements WorldRendererApi {
       skeletonOf: (id) => batcher.visualOf(id)?.skeleton ?? null,
     });
     this.sfxWorld.rank = (id) => batcher.entry(id)?.rank;
+    // ---- render-trails: the movers the batcher drew in the last frame (sword trails, enchants, auras and the colourful trails only touch these)
+    this.sfxWorld.drawn = (id) => batcher.entry(id)?.drawn === true;
+    this.sfxWorld.drawnPlayers = (fn) => {
+      batcher.forEachDrawn((e) => {
+        if (e.rec.visual?.kind === 'player') fn(e.id);
+      });
+    };
     this.shadowsRef = new BlobShadows({
       scene: this.scene,
       materials: this.materialsRef,
@@ -837,6 +1153,7 @@ export class WorldRenderer implements WorldRendererApi {
         this.sfxRef?.create(xi, o);
       },
       objectDistant: () => this.optionsState.objectDistant,
+      shadowOption: () => this.effectiveShadowOption(),
       ...(assets.rand ? { rnd: assets.rand } : {}),
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
@@ -858,6 +1175,7 @@ export class WorldRenderer implements WorldRendererApi {
         this.sfxRef?.create(xi, o);
       },
       objectDistant: () => this.optionsState.objectDistant,
+      shadowOption: () => this.effectiveShadowOption(),
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
     this.ctrlsRef = ctrls;
@@ -897,11 +1215,24 @@ export class WorldRenderer implements WorldRendererApi {
       ctrlBoxes: () => this.ctrlsRef?.worldBoxes() ?? [],
       ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
     });
+    // ---- render-env (doc 41 §19, WP-REND-34): the 3-D destination arrow (`etc_arrow.o3d`, loaded on the first destination)
+    this.questArrowRef = new QuestArrow({
+      models: assets.models,
+      host: {
+        createInstance: (model, options, parent) => this.createInstance(model, options, parent),
+        removeInstance: (inst) => {
+          if (inst instanceof ModelInstance) this.removeInstance(inst);
+        },
+      },
+      ...(this.config.onWorldLog ? { log: this.config.onWorldLog } : {}),
+    });
   }
 
   private detachMovers(): void {
     this.sfxWorld.bones = null;
     this.sfxWorld.rank = null;
+    this.sfxWorld.drawn = null;
+    this.sfxWorld.drawnPlayers = null;
     this.highlight.clear();
     this.shadowsRef?.dispose();
     this.shadowsRef = null;
@@ -921,6 +1252,9 @@ export class WorldRenderer implements WorldRendererApi {
     // ---- housing / guild house (ui-house-quiz)
     this.deployRef?.dispose();
     this.deployRef = null;
+    // ---- render-env: the destination arrow
+    this.questArrowRef?.dispose();
+    this.questArrowRef = null;
     this.moverAssets?.dispose?.();
     this.moverAssets = null;
   }
@@ -959,6 +1293,59 @@ export class WorldRenderer implements WorldRendererApi {
   /** The sky, weather and lens flare state of the last frame (`__flyffDebug.render.sky`), `null` between worlds. */
   skyProbe(): SkyProbe | null {
     return this.worldSceneRef?.sky.probe() ?? null;
+  }
+
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** The `render.env()` probe: `{ lightCase, continent, phase, t, grow, locked, savedWeather, from, ... }`, `null` between worlds. */
+  envProbe(): Record<string, unknown> | null {
+    return this.worldSceneRef?.envProbe() ?? null;
+  }
+
+  // ---- render-env (doc 41 §13.2, task render-env): the projected shadow map
+  /** The shadow option in force: the stored one, 2 (blob shadows) while the shadow map cannot be created. */
+  effectiveShadowOption(): 0 | 1 | 2 {
+    return this.shadowMapRef
+      ? this.shadowMapRef.effectiveOption(this.optionsState.shadow)
+      : this.optionsState.shadow;
+  }
+
+  /** The shadow map (probe, tests; `setReceiving(false)` keeps the pass but switches every receiver off), `null` before `init`. */
+  get shadowMap(): ShadowMap | null {
+    return this.shadowMapRef;
+  }
+
+  /** `false` once the shadow map could not be created (options 0 and 1 then draw blob shadows; the stored option is untouched). */
+  shadowMapAvailable(): boolean {
+    return this.shadowMapRef?.available ?? true;
+  }
+
+  /** Tells `fn` once when the shadow map turns unavailable; returns the unsubscribe function (before `init` it is a no-op subscription). */
+  onShadowMapUnavailable(fn: () => void): () => void {
+    this.unavailableListeners.add(fn);
+    return () => this.unavailableListeners.delete(fn);
+  }
+
+  /** The `render.shadowMap()` probe, `null` before `init`. */
+  shadowMapProbe(): ShadowMapProbe | null {
+    const sm = this.shadowMapRef;
+    if (!sm) return null;
+    return sm.probe(
+      this.worldSceneRef?.statics.shadowReceivers ?? 0,
+      this.worldSceneRef?.terrain.drawnLands ?? 0,
+    );
+  }
+
+  /** Decides the shadow map of a frame and tells the static objects whether they receive (`shadows/ShadowMap.ts`). */
+  private updateShadowMap(frame: FrameInput): void {
+    const sm = this.shadowMapRef;
+    if (!sm) return;
+    const worldId = this.world?.worldId ?? 0;
+    const player = frame.activePos ?? null;
+    sm.update({ option: this.optionsState.shadow, worldId, eye: frame.camera.pos, player });
+    // the terrain receives in every world with a map; the objects not in a guild house (`IsWorldGuildHouse`)
+    this.worldSceneRef?.statics.setShadowReceiving(
+      sm.isRunning && sm.isReceiving && !isGuildHouseWorld(worldId),
+    );
   }
 
   /** The loading gate of the own mover (Plan/40 9.8): `true` while no movers are attached (nothing to wait for). */
@@ -1021,7 +1408,8 @@ export class WorldRenderer implements WorldRendererApi {
     movers.update(frame, this.cameraRig.frustum);
     const shadows = this.shadowsRef;
     if (shadows) {
-      shadows.enabled = this.optionsState.shadow === 2;
+      // ---- render-env: the blob shadows are on while the EFFECTIVE option is 2 (the map unavailable falls back to them)
+      shadows.enabled = this.effectiveShadowOption() === 2;
       shadows.update(movers.drawn, this.worldSceneRef?.terrain.field ?? null);
     }
     // pass 5: the highlighted mover (never a TRANSPARENT_MODE one) gets its additive twins
@@ -1110,6 +1498,29 @@ export class WorldRenderer implements WorldRendererApi {
       yoyoHooks: () => this.yoyoHooks(),
       hotAirPainTick: () => this.skillHooks.hotAirPainTick?.bind(this.skillHooks),
       ...(this.config.rand ? { rnd: this.config.rand } : {}),
+      // ---- render-tiers (WP-REND-35): texture quality 2 switches the point-sprite particles off (the ribbons stay)
+      particlesEnabled: () => this.optionsState.textureQuality !== 2,
+      // ---- render-trails (WP-REND-31/32/33)
+      sfxLevel: () => this.optionsState.sfxLevel,
+      trails: () => assets.trails?.() ?? true,
+      weaponPart: (id, slot) => this.moversRef?.visualOf(id)?.weaponPart(slot) ?? null,
+      forcePath: (id, grip, hitSlow, force) => assets.forcePath?.(id, grip, hitSlow, force),
+      itemProp: (itemId) => assets.itemProp?.(itemId),
+      enchant: () => assets.enchant?.(),
+      ...(assets.models
+        ? {
+            ghosts: {
+              models: assets.models,
+              host: {
+                createInstance: (model, options, parent) =>
+                  this.createInstance(model, options, parent),
+                removeInstance: (inst) => {
+                  if (inst instanceof ModelInstance) this.removeInstance(inst);
+                },
+              },
+            },
+          }
+        : {}),
     });
     this.sfxEffectsRef = effects;
     this.waterRef = new WaterFx({
@@ -1135,6 +1546,7 @@ export class WorldRenderer implements WorldRendererApi {
     if (this.sfxEffectsRef) {
       this.passes.unregister('ribbons');
       this.passes.unregister('particles');
+      this.passes.unregister('partsFx');
     }
     this.sfxEffectsRef?.dispose();
     this.sfxEffectsRef = null;
@@ -1170,9 +1582,15 @@ export class WorldRenderer implements WorldRendererApi {
     return plan?.elements.find((e) => e.slot === slot);
   }
 
-  private yoyoHooks(): YoyoHooks {
+  /** What the yo-yo flights ask of the renderer (the weapon model, hiding the real yo-yo); public for the tests of `features.yoyo_model_fix`. */
+  yoyoHooks(): YoyoHooks {
     return {
-      weaponModel: (src, hand) => this.weaponElement(src, hand)?.file ?? null,
+      // `features.yoyo_model_fix` (D-024): off = the flying yo-yo keeps the mesh of its own effect
+      weaponModel: (src, hand) =>
+        yoyoFlightModel(
+          this.features?.features.yoyo_model_fix ?? true,
+          this.weaponElement(src, hand)?.file,
+        ),
       hideWeapon: (src, hand, hidden) => {
         const el = this.weaponElement(src, hand);
         if (el) el.hidden = hidden;
@@ -1219,18 +1637,35 @@ export class WorldRenderer implements WorldRendererApi {
     const sys = this.sfxRef;
     if (!sys) return;
     const rig = this.cameraRig;
+    // ---- render-trails: the frame world is set BEFORE the effects update (they read the drawn movers, the equipment and the matrices of this frame through it);
+    // `set` only stores references, `sys.update` receives the same object
+    const world = this.sfxWorld.set(frame);
+    const cam = frame.camera;
+    const fwd: [number, number, number] = [
+      cam.lookAt[0] - cam.pos[0],
+      cam.lookAt[1] - cam.pos[1],
+      cam.lookAt[2] - cam.pos[2],
+    ];
+    const fl = Math.hypot(fwd[0], fwd[1], fwd[2]) || 1;
     this.sfxEffectsRef?.update({
       view: asProjectileView(frame.view),
       cameraPos: frame.camera.pos,
       pointScale: 2 / rig.camera.projectionMatrix.elements[5],
       viewportHeight: this.device.bufferHeight,
+      cameraForward: [fwd[0] / fl, fwd[1] / fl, fwd[2] / fl],
     });
     sys.update({
       cameraPos: frame.camera.pos,
       frustum: rig.frustum,
       invViewRot: rig.invViewRotLH,
-      world: this.sfxWorld.set(frame),
+      world,
     });
+  }
+
+  /** The `render.partsFx()` probe (render-trails): sword trails, ghosts, enchants, set-item auras, colourful trails; `null` until `attachSfx`. */
+  partsFxProbe(): Record<string, unknown> | null {
+    const e = this.sfxEffectsRef;
+    return e ? { ...e.partsProbe() } : null;
   }
 
   /** The `render.balloons()` probe (render-audio-m7): one row per event balloon (player, item, position, bob, load state, drawn); `null` until `attachMovers`. */
@@ -1301,6 +1736,25 @@ export class WorldRenderer implements WorldRendererApi {
   setGauges(g: GaugeState): void {
     this.gauges = g;
   }
+  // ---- render-env (doc 41 §19, task render-env)
+  /**
+   * The destination of the 3-D arrow for the next frames (`navigatorOf( ctx ).destination` and the world id; `null` = none): the arrow stands above
+   * the active mover in Madrigal, pointing at it. Set every frame by the render host.
+   */
+  setQuestArrow(state: QuestArrowState | null): void {
+    this.questArrowState = state;
+  }
+
+  /** The label of the arrow of the last frame and the model-head point (LH) it hangs on; `null` when the arrow is hidden or has no label. */
+  questArrowLabel(): QuestArrowLabel | null {
+    return this.questArrowRef?.label() ?? null;
+  }
+
+  /** The 3-D destination arrow (probe, tests), `null` until `attachMovers`. */
+  get questArrow(): QuestArrow | null {
+    return this.questArrowRef;
+  }
+
   /** The brackets last set (`null` before the first `setTargets`). */
   get targetState(): TargetState | null {
     return this.targets;
@@ -1321,6 +1775,9 @@ export class WorldRenderer implements WorldRendererApi {
     this.detachMovers();
     this.worldSceneRef?.dispose();
     this.worldSceneRef = null;
+    this.shadowMapRef?.dispose();
+    this.shadowMapRef = null;
+    this.unavailableListeners.clear();
     for (const i of [...this.instances]) this.removeInstance(i);
     this.models.dispose();
     this.mergedGeometry.dispose();
@@ -1451,10 +1908,32 @@ export function installRenderProbe(probe: FlyffDebugProbe, renderer: WorldRender
     enumerable: true,
     get: () => () => current().bossProbe(),
   });
+  // `render.partsFx`: the sword trails, ghosts, enchants, set-item auras and colourful trails (render-trails, WP-REND-31/32/33); callable: `render.partsFx()`
+  Object.defineProperty(section, 'partsFx', {
+    enumerable: true,
+    get: () => () => current().partsFxProbe(),
+  });
   // `render.sky`: the layers, the sun / moon, the flare and the weather of the last frame (WP-REND-28/29)
   Object.defineProperty(section, 'sky', {
     enumerable: true,
     get: () => current().skyProbe(),
+  });
+  // ---- render-env (doc 41 §8.6, task render-env)
+  // `render.env`: the light case and the continent state machine of the last frame; callable: `render.env()`
+  Object.defineProperty(section, 'env', {
+    enumerable: true,
+    get: () => () => current().envProbe(),
+  });
+  // `render.shadowMap`: the projected shadow map (render-env, WP-REND-30); callable: `render.shadowMap()`
+  Object.defineProperty(section, 'shadowMap', {
+    enumerable: true,
+    get: () => () => current().shadowMapProbe(),
+  });
+  // ---- render-tiers (task render-tiers, WP-REND-35)
+  // `render.quality`: the options in force, what each consumer applied, a resident texture read back, the recommendations; callable: `render.quality()`
+  Object.defineProperty(section, 'quality', {
+    enumerable: true,
+    get: () => () => current().qualityProbe(),
   });
   // `render.previews[i].nonEmptyPixels` (Plan/41 section 21.3)
   Object.defineProperty(section, 'previews', {

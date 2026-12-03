@@ -12,7 +12,7 @@
 import type { RenderFx } from '../fx';
 import type { GaugeState, ObjId, ScreenRect, TargetState, Vec3LH } from '../types';
 import type { Projector } from './anchor';
-import { BalloonLayer, type BalloonKind } from './Balloons';
+import { BalloonLayer, EMOTICON_ATLAS, EMOTICON_COUNT, type BalloonKind } from './Balloons';
 import { DamageNumbers } from './DamageNumbers';
 import {
   type Ctx2D,
@@ -21,7 +21,7 @@ import {
   OVERLAY_FONTS,
   type TextMeter,
 } from './GlyphAtlas';
-import { layoutTargetBrackets } from './Brackets';
+import { layoutFurnitureBrackets, layoutTargetBrackets } from './Brackets';
 import { layoutQuestMark, QuestPulse, wantsQuestMark } from './QuestMarks';
 import { COUNTDOWN_ATLAS, COUNTDOWN_MS, layoutCountdown } from './Countdown';
 import { layoutFlyTargetRects, layoutFocusArrow } from './FlightHud';
@@ -37,7 +37,7 @@ import {
   type NameTitles,
   stunIcon,
 } from './Nameplates';
-import type { DrawItem, OverlayAssets, OverlaySubject, OverlayViewer } from './types';
+import type { DrawItem, OverlayAssets, OverlaySubject, OverlayViewer, TextItem } from './types';
 
 /**
  * The exact integer matrices `(a, b, c, d)` of the clockwise quarter turns on a y-down canvas (BFIX1 #001): a picture that points
@@ -79,6 +79,37 @@ export interface OverlayFrame {
    * no arrow.
    */
   readonly positionOf?: (id: ObjId) => Vec3LH | null;
+  // ---- render-env (doc 41 §19, WP-REND-34 steps 4 and 5)
+  /** The distance label of the 3-D destination arrow (`renderer.questArrowLabel()`): its text and the point above the arrow model (LH). */
+  readonly questArrow?: { readonly text: string; readonly head: Vec3LH } | null;
+  /** The selected guild-house furniture (`guildHouseOf(ctx).state()`): its ctrl id and whether the mode is RESET (red corners). */
+  readonly furniture?: { readonly id: ObjId; readonly red: boolean } | null;
+}
+
+/** `D3DCOLOR_XRGB(50, 150, 200)`: the colour of the distance label of the destination arrow. */
+export const QUEST_ARROW_LABEL_COLOR = 0xff3296c8;
+
+/**
+ * The label above the 3-D destination arrow (`CWndWorld::RenderArrow_Text`): the world font at `x = point.x - width / 2`, `y = point.y - 30`, where `point`
+ * is the (truncated) projection of the point above the arrow model. `null` when the point is behind the camera.
+ */
+export function layoutQuestArrowLabel(
+  arrow: { readonly text: string; readonly head: Vec3LH },
+  projector: Projector,
+  meter: TextMeter,
+): TextItem | null {
+  const p = projector.project(arrow.head);
+  if (!p) return null;
+  const font = OVERLAY_FONTS.world;
+  const width = meter.width(font, arrow.text);
+  return {
+    kind: 'text',
+    font,
+    text: arrow.text,
+    x: Math.trunc(p.x) - width * 0.5,
+    y: Math.trunc(p.y) - 30,
+    color: QUEST_ARROW_LABEL_COLOR,
+  };
 }
 
 /** What the last frame drew (the probe and the tests). */
@@ -97,6 +128,9 @@ export interface OverlayStats {
   marks: number;
   /** Quest emoticons drawn over NPCs (WP-REND-27). */
   questMarks: number;
+  /** The label of the 3-D destination arrow (0 or 1) and the corner sprites of the selected guild-house furniture (0 or 4; they count in `brackets` too). */
+  questArrowLabels: number;
+  furnitureCorners: number;
   /** Red outlines around the fly targets, the off-screen focus arrow (0 or 1), the PvP countdown sprite (0 or 1). */
   flyRects: number;
   focusArrows: number;
@@ -202,6 +236,9 @@ export class OverlayRenderer implements OverlayFx {
     this.#now = o.now ?? (() => performance.now());
     this.#map = o.colorMap ?? ((c) => c);
     this.balloons = new BalloonLayer(this.meter, o.rng);
+    // ---- render-env (doc 41 §19.6, task render-env): the emoticon index guard reads the loaded atlas, else the constants of the files
+    this.balloons.emoticonCount = (set) =>
+      this.#assets.count?.(EMOTICON_ATLAS[set]) ?? EMOTICON_COUNT[set];
   }
 
   /** The device context changed (a lost 2-D context was restored). */
@@ -340,8 +377,8 @@ export class OverlayRenderer implements OverlayFx {
         if (this.balloons.hasVendor(s.id)) stats.vendorTitles += 1;
         else stats.balloons += 1;
       }
-      // the quest emoticon of an NPC (WP-REND-27): hidden while it has a speech balloon
-      if (wantsQuestMark(s, this.balloons.has(s.id))) {
+      // the quest emoticon of an NPC (WP-REND-27): hidden while a TEXT balloon of it is up (an emoticon alone does not hide it)
+      if (wantsQuestMark(s, this.balloons.hidesQuestMark(s.id))) {
         const mark = layoutQuestMark(anchor, s.questEmoticon ?? 0, this.questPulse.scale);
         if (mark) {
           items.push(mark);
@@ -368,6 +405,25 @@ export class OverlayRenderer implements OverlayFx {
       });
       stats.brackets = brackets.length;
       this.#paint(brackets, stats);
+    }
+    // ---- render-env: the selected guild-house furniture gets its four corners (flight atlas, ground offsets; red while RESET)
+    const furniture = frame.furniture;
+    if (furniture && boundsOf) {
+      const rect = boundsOf(furniture.id);
+      if (rect) {
+        const corners = layoutFurnitureBrackets(rect, furniture.red, frame.flying === true);
+        stats.furnitureCorners = corners.length;
+        stats.brackets += corners.length;
+        this.#paint(corners, stats);
+      }
+    }
+    // ---- render-env: the distance label of the 3-D destination arrow
+    if (frame.questArrow) {
+      const label = layoutQuestArrowLabel(frame.questArrow, projector, this.meter);
+      if (label) {
+        stats.questArrowLabels = 1;
+        this.#paint([label], stats);
+      }
     }
     if (frame.flying === true && boundsOf) {
       // the flight HUD: the red rectangles of the fly targets and the arrow to an off-screen focus
@@ -498,6 +554,8 @@ function emptyStats(): OverlayStats {
     gauges: 0,
     marks: 0,
     questMarks: 0,
+    questArrowLabels: 0,
+    furnitureCorners: 0,
     flyRects: 0,
     focusArrows: 0,
     countdowns: 0,
@@ -577,6 +635,13 @@ export function composeFx(base: RenderFx, overlay: OverlayFx): RenderFx {
     },
     roomPapering: (o) => {
       base.roomPapering?.(o);
+    },
+    // ---- render-trails (WP-REND-31)
+    swordTrail: (id, o) => {
+      base.swordTrail?.(id, o);
+    },
+    swordTrailClear: (id) => {
+      base.swordTrailClear?.(id);
     },
   };
 }

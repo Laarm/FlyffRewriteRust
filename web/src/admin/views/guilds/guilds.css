@@ -259,3 +259,9 @@
 .gld-actions {
   flex-wrap: wrap;
 }
+
+/* the name and the summary line of the drawer header are two lines, with or without the flex column of .plr-head__text (D-044) */
+.gld-head__name,
+.gld-head__sum {
+  display: block;
+}

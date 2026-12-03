@@ -69,6 +69,11 @@ export interface SkillFxHooks {
   speedOf?(mover: number): number | undefined;
   /** The client has the skill row `(skillId, level)` (the Meteonyker's burn effect needs `SI_GEN_BURN` lv 1: `GetSkillProp` fails without it). Unknown: yes. */
   hasSkillRow?(skillId: number, level: number): boolean;
+  // ---- render-trails (task render-trails, WP-REND-33)
+  /** `CMover::GetSetItemClient()` of a player: the armour set level (0 = no set; the cache and the rules are the game's). */
+  setItemLevel?(mover: number): number;
+  /** `CSfxPartsLinkShoulder::Render`: the aura is not drawn (TRANSPARENT_MODE, the quiz disguise, the own character in the telescope view). */
+  shoulderHidden?(mover: number, telescope: number): boolean;
   /** `hotAirPainTick(pos, first, attacker, target)` of the audio cues (44 T08h). */
   hotAirPainTick?(
     pos: readonly [number, number, number],

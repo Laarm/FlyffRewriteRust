@@ -150,6 +150,11 @@ textarea {
   flex-wrap: wrap;
 }
 
+/* an icon and a name in a table cell stay on one line: a wrapping row drops the name under the icon when the column is narrow (D-044) */
+.adm-row--nowrap {
+  flex-wrap: nowrap;
+}
+
 .adm-grow {
   flex: 1 1 auto;
   min-width: 0;

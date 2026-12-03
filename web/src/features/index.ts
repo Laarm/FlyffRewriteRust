@@ -8,7 +8,6 @@ export { NPC_M4_FEATURE_MODULES } from './npcM4';
 export { ITEMS_M4_FEATURE_MODULES } from './itemsM4';
 export { ITEMUSE_M4_FEATURE_MODULES } from './itemuseM4';
 export { PVP_M5_FEATURE_MODULES } from './pvpM5';
-export { OPTIONS_M8_FEATURE_MODULES } from './optionsM8';
 export { SKILL_WINDOWS_M5_FEATURE_MODULES } from './skillWindowsM5';
 export { ACTIONSLOT_M5_FEATURE_MODULES } from './actionslotM5';
 export { PARTY_M5_FEATURE_MODULES } from './partyM5';
@@ -33,3 +32,7 @@ export { HOUSE_M7_FEATURE_MODULES } from './houseM7';
 export { RAINBOW_M7_FEATURE_MODULES } from './rainbowM7';
 // ---- mini-games, tickets, attendance, GC 1:1 (ui-minigames, M7)
 export { MINIGAMES_M7_FEATURE_MODULES } from './minigamesM7';
+// ---- options (task ui-options, WP-UI-64/65, WP-CFEAT-47, WP-INPUT-18, WP-CLIENT-35)
+export { OPTIONS_M8_FEATURE_MODULES } from './optionsM8';
+// ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+export { HELP_GM_M8_FEATURE_MODULES } from './helpGmM8';

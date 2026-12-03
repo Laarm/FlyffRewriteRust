@@ -230,13 +230,30 @@ export class ParticleType {
 /** `g_ParticleMng`. */
 export class ParticleMng {
   private readonly types = new Map<number, ParticleType>();
+  private on = true;
+
+  // ---- render-tiers (task render-tiers, WP-REND-35): the one point-sprite gate
+  /**
+   * `g_ParticleMng.m_bActive`: texture quality 2 (Low) switches the point sprites off (Plan/41 section 23.1; V15 set the flag but its
+   * manager never read it, so the intent was dead code there). Off: `create` returns `null` (every user accepts it), `step` and the
+   * pass draw nothing, the live particles are cleared when it turns off. The ribbons (`Tails`) are not particles and keep running.
+   */
+  get enabled(): boolean {
+    return this.on;
+  }
+
+  set enabled(value: boolean) {
+    if (this.on === value) return;
+    this.on = value;
+    if (!value) this.types.clear();
+  }
 
   /**
    * `CreateParticle`: one particle of `type` (the type is created on its first use). Returns the type, `null` for an invalid type
-   * number or a full type.
+   * number or a full type, and while the manager is disabled.
    */
   create(type: number, pos: V3, vel: V3, groundY: number): ParticleType | null {
-    if (type < 0 || type >= MAX_PARTICLE_TYPES) return null;
+    if (!this.on || type < 0 || type >= MAX_PARTICLE_TYPES) return null;
     let t = this.types.get(type);
     if (!t) {
       t = new ParticleType(type);
@@ -247,6 +264,7 @@ export class ParticleMng {
 
   /** `Process`: one 60 Hz step of every type. */
   step(): void {
+    if (!this.on) return;
     for (const t of this.types.values()) t.step();
   }
 

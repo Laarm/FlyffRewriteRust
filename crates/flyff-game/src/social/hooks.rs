@@ -89,6 +89,8 @@ pub fn on_player_leaving(svc: &mut Services, ctx: &mut GameCtx<'_>, p: PlayerRef
     // the list of the leaver and its pending summons go (it was needed for the audiences above)
     super::messenger::on_leave(svc, character);
     super::messenger::notes::on_leave(svc, character);
+    // the leaver is no snooper and no snooped target any more (23 §6.12)
+    crate::chat::ingress::snoop::on_leave(svc, character);
 }
 
 /// A level change (doc 16): the directory entry follows. Campus reward and honor recheck are later WPs.

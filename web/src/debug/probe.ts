@@ -53,7 +53,17 @@ export interface ProbeEntity {
   readonly activeAttack?: boolean;
 }
 
-export interface ProbeNet {
+/**
+ * ---- measure-client (task measure-client, WP-CLIENT-32): the inbound frame queue (`src/net/inbound.ts`) as the perf suites read it.
+ * `inboundQueueMax` is the largest depth since the queue was created (the join batch included), `inboundOverflows` the overflows.
+ */
+export interface ProbeNetInbound {
+  readonly inboundQueue: number;
+  readonly inboundQueueMax: number;
+  readonly inboundOverflows: number;
+}
+
+export interface ProbeNet extends ProbeNetInbound {
   readonly connected: boolean;
   readonly rttMs: number;
   readonly offsetFrames: number;
@@ -63,6 +73,9 @@ export interface ProbeNet {
   readonly unhandled: Readonly<Record<string, number>>;
   readonly handlerErrors: Readonly<Record<string, number>>;
 }
+
+/** What a data provider of `net` returns: the inbound members are optional there and default to 0. */
+export type ProbeNetData = Omit<ProbeNet, keyof ProbeNetInbound> & Partial<ProbeNetInbound>;
 
 /** The plain numbers of `loop()`; `frameTimes` is added by the probe. */
 export interface ProbeLoopData {
@@ -82,9 +95,49 @@ export interface ProbeLoopData {
   readonly wasmUiCallsMax: number;
 }
 
-export interface ProbeLoop extends ProbeLoopData {
+/** Last and maximum duration of one section of the loop iteration (Plan/40 section 10.2), in ms. */
+export interface ProbeLoopSection {
+  readonly last: number;
+  readonly max: number;
+}
+
+/**
+ * ---- measure-client (task measure-client, WP-CLIENT-32 / WP-TEST-15): what `GameLoop.stats` already counts, for the perf suites and the
+ * overlay. `sections` is keyed by the loop section (`net`, `input`, `sim`, `events`, `systems`, `report`, `pose`, `send`, `render`,
+ * `publish`); `eventsPerFrameMax` is the largest number of sim events one iteration returned (Plan/40 section 15: <= 256);
+ * `overBudgetFrames` counts iterations above the 8 ms of section 15; `overloaded` is the advisory latch behind the tier recommendation.
+ */
+export interface ProbeLoopPerf {
+  readonly iterations: number;
+  readonly overBudgetFrames: number;
+  readonly overloaded: boolean;
+  readonly eventsPerFrameMax: number;
+  readonly sections: Readonly<Record<string, ProbeLoopSection>>;
+}
+
+export interface ProbeLoop extends ProbeLoopData, ProbeLoopPerf {
   /** The last `n` rAF frame durations in ms, oldest first (a copy; `[]` before the first frame). */
   frameTimes(n?: number): number[];
+}
+
+/** The decode worker pool as far as it answers cheaply (the pool records wasm memory only per finished job, so no memory is listed). */
+export interface ProbeDecodeWorkers {
+  readonly size: number;
+  readonly idle: number;
+  readonly busy: number;
+  readonly queued: number;
+  readonly crashes: number;
+  readonly recycled: number;
+}
+
+/** `__flyffDebug.perf()` (measure-client, WP-CLIENT-32): memory figures of the page. */
+export interface ProbePerf {
+  /** `performance.memory.usedJSHeapSize` (Chromium; exact with `--enable-precise-memory-info`), else `null`. */
+  readonly jsHeapBytes: number | null;
+  /** `SimStats.memBytes`: the wasm memory of the sim, sampled by the bridge at 1 Hz. */
+  readonly wasmMemoryBytes: number;
+  /** `null` while the pool does not exist. */
+  readonly decodeWorkers: ProbeDecodeWorkers | null;
 }
 
 export interface ProbeAssets {
@@ -176,8 +229,9 @@ export interface ProbeSources {
   session: () => ProbeSession;
   self: () => ProbeSelf | null;
   entities: (kind?: ProbeEntityKind) => readonly ProbeEntity[];
-  net: () => ProbeNet;
-  loop: () => ProbeLoopData & { frameTimes(n?: number): readonly number[] };
+  net: () => ProbeNetData;
+  loop: () => ProbeLoopData &
+    Partial<ProbeLoopPerf> & { frameTimes(n?: number): readonly number[] };
   assets: () => ProbeAssets;
   recovery: () => readonly ProbeRecoveryEntry[];
   logs: (n?: number) => readonly string[];
@@ -225,7 +279,28 @@ function pickLoopData(src: ProbeLoopData): ProbeLoopData {
   };
 }
 
+const NEUTRAL_LOOP_PERF: ProbeLoopPerf = {
+  iterations: 0,
+  overBudgetFrames: 0,
+  overloaded: false,
+  eventsPerFrameMax: 0,
+  sections: {},
+};
+
+function pickLoopPerf(src: Partial<ProbeLoopPerf>): ProbeLoopPerf {
+  return {
+    iterations: src.iterations ?? NEUTRAL_LOOP_PERF.iterations,
+    overBudgetFrames: src.overBudgetFrames ?? NEUTRAL_LOOP_PERF.overBudgetFrames,
+    overloaded: src.overloaded ?? NEUTRAL_LOOP_PERF.overloaded,
+    eventsPerFrameMax: src.eventsPerFrameMax ?? NEUTRAL_LOOP_PERF.eventsPerFrameMax,
+    sections: src.sections ?? NEUTRAL_LOOP_PERF.sections,
+  };
+}
+
 const NEUTRAL_NET: ProbeNet = {
+  inboundQueue: 0,
+  inboundQueueMax: 0,
+  inboundOverflows: 0,
   connected: false,
   rttMs: 0,
   offsetFrames: 0,
@@ -307,11 +382,17 @@ export function createProbe(
       clone(sources.session?.() ?? { reattached: false, authority: 0, characters: [] }),
     self: () => clone(sources.self?.() ?? null),
     entities: (kind) => clone([...(sources.entities?.(kind) ?? [])]),
-    net: () => clone(sources.net?.() ?? NEUTRAL_NET),
+    net: () => clone({ ...NEUTRAL_NET, ...sources.net?.() }),
     loop: () => {
       const src = sources.loop?.();
-      if (!src) return { ...clone(NEUTRAL_LOOP), frameTimes: () => [] };
-      return { ...clone(pickLoopData(src)), frameTimes: (n) => [...src.frameTimes(n)] };
+      if (!src) {
+        return { ...clone(NEUTRAL_LOOP), ...clone(NEUTRAL_LOOP_PERF), frameTimes: () => [] };
+      }
+      return {
+        ...clone(pickLoopData(src)),
+        ...clone(pickLoopPerf(src)),
+        frameTimes: (n) => [...src.frameTimes(n)],
+      };
     },
     assets: () =>
       clone(

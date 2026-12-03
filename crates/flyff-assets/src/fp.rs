@@ -5,7 +5,7 @@
 //!
 //! | name | bytes hashed |
 //! |---|---|
-//! | [`file_fp`] | `"F1"`, path, `0`, layer (`0` Resource / `1` Override), size `u64`, mtime_ns `i64` |
+//! | [`file_fp`] | `"F1"`, path, `0`, layer (`0` Resource / `1` Override), size `u64`, mtime_ns `i64`; for a content-stamped entry `"F2"`, path, `0`, layer, content hash `u64` |
 //! | [`set_fp`] | `"S1"`, then for each direct child of the directory in sorted order whose extension is listed: path, `0`, `file_fp` as `u64` |
 //! | [`group_fp`] | [`set_fp`] over the whitelisted extensions of the directory ([`crate::res`]) |
 //! | [`registry_fp`] | `"G1"`, `file_fp(mdlobj.inc)`, `file_fp(mdldyna.inc)`, `set_fp("", ["h"])` (a missing file counts as `0`) |
@@ -15,9 +15,14 @@
 //! The literal tags (`F1`, `S1`, `G1`, `K1`) carry no terminator: the plan's formulas write the
 //! terminating `0` explicitly after the variable-length strings only.
 //!
-//! Everything is computed from the VFS index (stat data), never from file contents; `mtime_ns` is the
-//! one the index recorded. [`FingerprintMode::Content`] (Plan/24 §6.6, WP-WEB-23) is accepted but
-//! behaves like `Stat` for now.
+//! In `stat` mode everything is computed from the VFS index (stat data), never from file contents; `mtime_ns`
+//! is the one the index recorded. In `content` mode (Plan/24 §6.6, WP-WEB-23) the VFS is stamped with the
+//! `xxh3_64` of every file's bytes before the data is loaded (`content_hashes::stamp_vfs`) and [`file_fp`] of a
+//! stamped entry is the `F2` form: size and mtime are not hashed, so a prepared cache survives a copy of the tree.
+//! The mode is a property of the VFS, not of the call: every other formula (`set_fp`, `group_fp`,
+//! `registry_fp`, `kind_fp`, the `/res` ETag, the `res-gz/` names, `FpCtx::data_fp_parts`) follows through
+//! `file_fp` and the data fingerprint, and the `F1` / `F2` tags make sure a stat and a content fingerprint can
+//! never be confused. A file that could not be read when stamping stays unstamped and keeps the `F1` form.
 
 use crate::kinds::AssetKind;
 use crate::res;
@@ -83,7 +88,8 @@ pub enum FingerprintMode {
     /// `(path, layer, size, mtime_ns)` per file (the default, W5).
     #[default]
     Stat,
-    /// Content hashes for portable prepared caches (WP-WEB-23; currently identical to `Stat`).
+    /// Content hashes for portable prepared caches (WP-WEB-23): the VFS must be stamped
+    /// (`content_hashes::stamp_vfs`); [`file_fp`] then uses the `F2` form of the stamped entries.
     Content,
 }
 
@@ -128,17 +134,31 @@ impl Hasher {
     }
 }
 
-/// `file_fp(e)`: the stat fingerprint of one VFS entry (override layer included).
+/// `file_fp(e)`: the fingerprint of one VFS entry (override layer included). A content-stamped entry
+/// (`VfsEntry.content`, WP-WEB-23) is `xxh3_64("F2", path, 0, layer, content u64)`: neither size nor mtime is
+/// hashed; any other entry is the stat form `xxh3_64("F1", path, 0, layer, size u64, mtime_ns i64)`.
 pub fn file_fp(e: &VfsEntry) -> Fp {
-    let mut h = Hasher::new(b"F1");
-    h.str0(e.path.as_str());
-    h.u8(match e.layer {
+    let layer = match e.layer {
         Layer::Resource => 0,
         Layer::Override => 1,
-    });
-    h.u64(e.size);
-    h.i64(e.mtime_ns);
-    h.finish()
+    };
+    match e.content {
+        Some(content) => {
+            let mut h = Hasher::new(b"F2");
+            h.str0(e.path.as_str());
+            h.u8(layer);
+            h.u64(content);
+            h.finish()
+        }
+        None => {
+            let mut h = Hasher::new(b"F1");
+            h.str0(e.path.as_str());
+            h.u8(layer);
+            h.u64(e.size);
+            h.i64(e.mtime_ns);
+            h.finish()
+        }
+    }
 }
 
 fn ext_listed(path: &str, exts: &[&str]) -> bool {

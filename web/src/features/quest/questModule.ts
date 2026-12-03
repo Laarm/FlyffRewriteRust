@@ -234,7 +234,7 @@ export function registerQuest(fc: FeatureContext): QuestFeature {
     return {
       description: descriptionText(d, rec ?? null, completed && !rec),
       lines: completed && !rec ? [completedLine(env)] : linesOf(d, DETAIL_COLORS),
-      reward: rewardText(d, env),
+      reward: rewardText(d, env, completed && !rec),
     };
   };
 

@@ -489,6 +489,11 @@ impl JoinPolicy for EventJoinPolicy {
 
 /// The doc-22 [`LayerDriveOut`]: a dungeon layer sends its occupants to their marking position; every other kind
 /// (including a GM `/cl` layer) goes the Madrigal way (a guild house `revalidate`s; housing replaces its arm).
+///
+/// It is NOT the exit of a ticket world (D-006): the ticket layers (ids `<= 0`) are never invalidated, so the layer
+/// garbage collection never drives anybody out of Kebaras. The player of a ticket world without a running ticket
+/// (a game master who `/te`s in included, the original has no exemption) is sent to Madrigal by the 16-tick pass of
+/// `item::ticket::tick` (`CUser::Process`, `User.cpp:417-441`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EventDriveOut;
 

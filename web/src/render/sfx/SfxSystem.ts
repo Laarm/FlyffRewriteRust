@@ -24,6 +24,7 @@ import type { RenderOptions } from '../quality';
 import { BASE_SPEC, REMOVABLE_XI, fixedAngle, isFixedHit, specOf, type ClassSpec } from './classes';
 import type { BehaviorHost, SkillFxHooks } from './classSpec';
 import { preCreate } from './skillClasses';
+import type { AuraState } from './SetItemAura';
 import { DrawList, MAX_QUADS } from './DrawList';
 import { type Aff, fromMat16, newAff } from './mat';
 import { directionRot3, surfaceRot3 } from './orient';
@@ -94,6 +95,9 @@ export interface WorldQuery {
   rankOf?(id: number): number | undefined;
   /** `GetScale().x` of a mover: the length of the first axis of its world matrix. */
   scaleOf?(id: number): number | undefined;
+  // ---- render-trails (WP-REND-33)
+  /** `GetRHandIdx()` (hand 0) / `GetLHandIdx()` (hand 1): the bone of a hand, `-1` without a skeleton. */
+  handBone?(id: number, hand: 0 | 1): number;
 }
 
 /** The world with nothing in it. */
@@ -204,6 +208,8 @@ export class SfxInstance {
   shot = false;
   /** The class state (`skillBehaviors.ts`). */
   readonly bh: BehaviorState = { count: 0, timer: 0, child: 0, armed: false, seen: 0, flag: false };
+  /** `CSfxPartsLinkShoulder`: the bone link, the offset and the set level of a set-item aura (render-trails, WP-REND-33). */
+  aura: AuraState | null = null;
 
   constructor(
     readonly handle: number,
@@ -469,6 +475,52 @@ export class SfxSystem {
     inst.posDest[0] = inst.pos[0];
     inst.posDest[1] = inst.pos[1];
     inst.posDest[2] = inst.pos[2];
+    this.addInstance(inst);
+    return handle;
+  }
+
+  // ---- render-trails (task render-trails, WP-REND-33)
+  /**
+   * A set-item aura (`CSfxPartsLinkShoulder`, made by `CMover::CreateAbilityOption_SetItemSFX`): a looping effect (`nSec -1`) of the class spec of `xi` that hangs on bone
+   * `link` of `src` (`SetItemAura.ts` places it every frame and ends it with the set). `level` is the set level it was made for, `scale` the absolute `SetScale`.
+   * `cls` is `normal` and `idSrc` the owner, so `SfxSystem.visible` hides it at `sfxLevel <= 0` for every player (the own character included).
+   */
+  createAura(
+    xi: number,
+    o: {
+      readonly src: number;
+      readonly link: number;
+      readonly offsetY: number;
+      readonly level: number;
+      readonly scale?: readonly [number, number, number];
+    },
+  ): SfxHandle {
+    const handle = this.nextHandle++;
+    if (this.disposed) return handle;
+    const row = this.deps.catalog.row(xi);
+    const file = row?.file ?? null;
+    if (row === undefined || file === null || this.instances.length >= MAX_INSTANCES) {
+      this.stats.rejected++;
+      return handle;
+    }
+    const inst = new SfxInstance(
+      handle,
+      xi,
+      'normal',
+      specOf(xi),
+      file,
+      row.distant,
+      row.renderFlag,
+      true,
+      false,
+    );
+    inst.idSrc = o.src;
+    inst.nSec = -1;
+    inst.aura = { link: o.link, offsetY: o.offsetY, level: o.level, placed: false };
+    const s = o.scale ?? [row.scale, row.scale, row.scale];
+    inst.scale[0] = s[0];
+    inst.scale[1] = s[1];
+    inst.scale[2] = s[2];
     this.addInstance(inst);
     return handle;
   }
@@ -746,6 +798,14 @@ export class SfxSystem {
 
   // ---- the frame ---------------------------------------------------------------------------------------------------
 
+  // ---- render-tiers (WP-REND-35)
+  private passOptions: { level: number; renderOff: boolean } | null = null;
+
+  /** `sfxLevel` and `sfxRenderOff` as the last pass read them (`null` before the first pass). */
+  get appliedOptions(): { readonly level: number; readonly renderOff: boolean } | null {
+    return this.passOptions;
+  }
+
   /** Places, culls, orders and draws the effects of the frame. */
   update(frame: SfxFrame): void {
     if (this.disposed) return;
@@ -753,6 +813,8 @@ export class SfxSystem {
     fromMat16(this.invView, frame.invViewRot);
     const cam = frame.cameraPos;
     const opts = this.deps.options();
+    // ---- render-tiers (WP-REND-35): the options of this pass, for the probe `render.quality().applied.sfx`
+    this.passOptions = { level: opts.sfxLevel, renderOff: opts.sfxRenderOff };
     const stats = this.stats;
     stats.drawn = 0;
     stats.culled = 0;

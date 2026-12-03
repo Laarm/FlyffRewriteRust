@@ -2,6 +2,7 @@
 // hover bracket, cursor) and `pickAt` / `selectObj` for the click handlers, both over the camera that was DISPLAYED.
 
 import { WorldCursor, selectCursor, type CursorTarget } from './cursor';
+import { KeyAction } from './keymap';
 import { pickObject, pickRayLH, rayToThree, type PickFilter, type PickHit } from './picking';
 import type { InputCore } from './worldTick';
 
@@ -33,7 +34,7 @@ export class Picker {
     const o = c.deps.options();
     return {
       selfId: c.deps.self()?.id ?? 0,
-      onlyNpc: c.keys.isHeld('Tab'),
+      onlyNpc: c.keys.anyHeld(c.keymap().codes(KeyAction.TargetCycle)),
       hidePetsFeature: f?.hide_pets === true,
       offTargetOrPets: o.offTarget || o.offPets,
     };

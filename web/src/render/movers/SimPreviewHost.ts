@@ -34,8 +34,11 @@ export interface SimAssetSource {
 export interface PreviewMotionSink {
   /** Adds the preview mover and resolves once its skeleton and the clips of `motions` are in the sim. */
   addPreview(spec: PreviewAddSpec): Promise<void>;
-  /** Starts motion `mti` on the preview (with `queue` behind a running 1-play motion). */
-  setMotion(id: number, mti: number, loop?: number, queue?: boolean): void;
+  /**
+   * Starts motion `mti` on the preview (with `queue` behind a running 1-play motion; `option` is the `MOP_*` word, `0` = blended from the
+   * old pose). A motion whose clip is not in the simulation yet starts when it is, in the order of the requests.
+   */
+  setMotion(id: number, mti: number, loop?: number, queue?: boolean, option?: number): void;
   removePreview(id: number): void;
 }
 
@@ -61,6 +64,12 @@ export class SimPreviewHost implements PreviewMotionSink {
   /** `dispose()` freed the sim: asset promises that settle later must not call into it ("moved value"). */
   private disposed = false;
   private readonly movers = new Map<number, number>();
+  /** The clips whose load has settled (added to the sim, or not to be had): a motion on one of them can start at once. */
+  private readonly clipSettled = new Set<number>();
+  /** Per mover: the motion requests that wait for a clip (their count and the end of the chain), so that the order is kept. */
+  private readonly waiting = new Map<number, { count: number; tail: Promise<void> }>();
+  /** The sim stepped or was edited (a mover added or removed, a motion started) since the last `render_view`: `refresh` has a new pose to take. */
+  private changed = true;
 
   constructor(
     readonly sim: SimWorldHandle,
@@ -100,6 +109,9 @@ export class SimPreviewHost implements PreviewMotionSink {
             return true;
           });
       this.clips.set(clip, p);
+      void p.then(() => {
+        this.clipSettled.add(clip);
+      });
     }
     return p;
   }
@@ -130,37 +142,107 @@ export class SimPreviewHost implements PreviewMotionSink {
     };
     this.sim.apply_commands(addPreviewMover(s));
     this.movers.set(spec.id, spec.moverIndex);
+    this.changed = true;
   }
 
-  setMotion(id: number, mti: number, loop: number = ANILOOP.LOOP, queue = false): void {
+  /** A clip of `mtis` for model `index` is not in the sim yet (asked to play it, the sim would find nothing and keep the old pose). */
+  private clipsPending(index: number, mtis: readonly number[]): boolean {
+    return mtis.some((mti) => {
+      const c = this.motions.resolveClip(OT_MOVER, index, mti);
+      return c !== null && !this.clipSettled.has(c);
+    });
+  }
+
+  /**
+   * Starts motion `mti` (`option` is the `MOP_*` word: `0` = blended from the old pose). The simulation can play only a clip it has: a
+   * motion whose clip is still being fetched, or that comes behind such a request of the same preview, is applied when the clip is in,
+   * in the order of the requests, and the preview goes on with what it plays until then. A preview that was added with the motions it
+   * will play (`addPreview`) never waits.
+   */
+  setMotion(id: number, mti: number, loop: number = ANILOOP.LOOP, queue = false, option = 0): void {
     if (this.disposed) return;
-    this.sim.apply_commands(previewMotion(id, mti, loop, 0, queue));
+    const index = this.movers.get(id);
+    const queued = this.waiting.get(id);
+    if (index === undefined || (queued === undefined && !this.clipsPending(index, [mti]))) {
+      this.sim.apply_commands(previewMotion(id, mti, loop, option, queue));
+      this.changed = true;
+      return;
+    }
+    const entry = queued ?? { count: 0, tail: Promise.resolve() };
+    entry.count += 1;
+    entry.tail = entry.tail
+      .then(() => this.ensureMotions(index, [mti]))
+      .then(
+        () => {
+          // the preview may have been removed (or the host disposed) while the request waited
+          if (!this.disposed && this.movers.get(id) === index) {
+            this.sim.apply_commands(previewMotion(id, mti, loop, option, queue));
+            this.changed = true;
+          }
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        entry.count -= 1;
+        if (entry.count === 0 && this.waiting.get(id) === entry) this.waiting.delete(id);
+      });
+    this.waiting.set(id, entry);
   }
 
-  /** `SET_MOTION` of several records in one call. */
+  /** `SET_MOTION` of several records in one call (one command buffer when every clip is in, else one request after the other). */
   setMotions(id: number, seq: readonly { mti: number; loop: number }[]): void {
     if (this.disposed) return;
+    const index = this.movers.get(id);
+    if (
+      index !== undefined &&
+      (this.waiting.has(id) ||
+        this.clipsPending(
+          index,
+          seq.map((m) => m.mti),
+        ))
+    ) {
+      seq.forEach((m, i) => {
+        this.setMotion(id, m.mti, m.loop, i > 0);
+      });
+      return;
+    }
     this.sim.apply_commands(
       concatCommands(seq.map((m, i) => previewMotion(id, m.mti, m.loop, 0, i > 0))),
     );
+    this.changed = true;
   }
 
   removePreview(id: number): void {
     this.movers.delete(id);
+    this.waiting.delete(id);
     if (this.disposed) return;
     this.sim.apply_commands(removeMover(id));
+    this.changed = true;
   }
 
   /** `step(frames)` of the sim (60 Hz frames); returns the frames stepped. */
   step(frames: number): number {
     if (this.disposed) return 0;
-    return this.sim.step(frames);
+    const stepped = this.sim.step(frames);
+    if (stepped > 0) this.changed = true;
+    return stepped;
   }
 
   /** Calls `render_view(alpha)` and uploads the palette. */
   update(alpha = 1): void {
     if (this.disposed) return;
+    this.changed = false;
     this.pose.update(alpha);
+  }
+
+  /**
+   * `update` when the simulation stepped or was edited since the last view, else nothing (the pose of the last view still stands, and the
+   * palette stays as it is). Returns whether there is a new pose: the screen frame that gets `false` has nothing new to draw.
+   */
+  refresh(alpha = 1): boolean {
+    if (this.disposed || !this.changed) return false;
+    this.update(alpha);
+    return true;
   }
 
   dispose(): void {

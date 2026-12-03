@@ -6,11 +6,19 @@
 // `filename` is set even when the open fails), M5 loops (0 = forever, else once), M6 start, M7 locked context (the track
 // is pending, `isPlaying()` is true, the unlock starts it from 0), M8 `stop` = pause, M9/M10 `isPlaying`/`isStopped`,
 // M11 async failure (the path becomes missing and is never requested again), M12 volume (the bgm bus; volume 0 keeps
-// playing). Cross-fade (§11.8) is stubbed off: the A/B elements are alternated only by a later work package.
+// playing).
+//
+// Cross-fade (§11.8, WP-AUDIO-14; the original has none, its fade code is commented out): option `bgmCrossfadeMs` is read at
+// EVERY open. 0 is the hard cut of the original: one element `A`, the old stream closed first, no gain ramped. Above 0 and
+// when the old stream is audible, the new track takes the other channel (element `B`, created at the first fade) and BOTH
+// channel gains ramp linearly when the new element reports `playing` (a track that needs time to buffer keeps the old one
+// audible meanwhile); the old element is closed by `update()` once the context clock passes the end (no timers: a hidden tab
+// throttles them, the context clock does not). The rules F1-F6 are in the comments below.
 
 import { normalizeResourcePath } from '../assets/paths';
 import type { Logger } from '../platform/log';
-import type { AudioEngine, AudioNodeLike } from './engine';
+import { ChannelGain } from './crossfade';
+import type { AudioEngine } from './engine';
 import { type MusicId, MusicTable } from './tables';
 
 /** The parts of an `HTMLAudioElement` the player uses. */
@@ -43,6 +51,12 @@ export interface MusicDeps {
 
 export type ElementName = 'A' | 'B';
 
+/**
+ * The cross-fade state: `off` (no outgoing stream), `armed` (an outgoing stream waits for the new one to report `playing`),
+ * `running` (both gains are ramping until the context clock reaches the end).
+ */
+export type CrossfadeState = 'off' | 'armed' | 'running';
+
 export interface MusicSnapshot {
   readonly filename: string | null;
   readonly playing: boolean;
@@ -51,6 +65,10 @@ export interface MusicSnapshot {
   readonly currentTime: number;
   /** The current element loops (`PlayMusic( id, 0 )`: the siege war music, T36); `false` without a track. */
   readonly loop: boolean;
+  /** The path of the outgoing stream during a cross-fade, else `null` (WP-AUDIO-14). */
+  readonly fading: string | null;
+  /** The cross-fade state (WP-AUDIO-14). */
+  readonly crossfade: CrossfadeState;
 }
 
 /** Which codecs the page can play (44 §11.9). */
@@ -64,12 +82,20 @@ interface Stream {
   readonly path: string;
   readonly name: ElementName;
   readonly el: MediaElementLike;
+  /** The first `playing` event of the stream was seen (a later one after a stall changes nothing; an M3 restart clears it). */
+  started: boolean;
 }
 
 interface Channel {
   readonly el: MediaElementLike;
-  readonly gain: AudioNodeLike | null;
-  started: boolean;
+  /** The fade gain between the element and the bgm bus; `null` without a graph. */
+  readonly gain: ChannelGain | null;
+}
+
+/** How a fade takes over: from an audible stream, from an armed fade (third track), from a running fade (chain). */
+interface FadePlan {
+  readonly kind: 'start' | 'rearm' | 'chain';
+  readonly seconds: number;
 }
 
 function extensionOf(path: string): string {
@@ -83,7 +109,17 @@ export class MusicPlayer {
   #table: MusicTable | null = null;
   #tableSource: unknown = null;
   #filename: string | null = null;
+  /** The NEWEST stream: `isPlaying`, `filename`, `currentPath` and the ended listeners refer to it only. */
   #current: Stream | null = null;
+  /** The outgoing stream of a cross-fade (still audible or fading out). */
+  #fading: Stream | null = null;
+  #crossfade: CrossfadeState = 'off';
+  /** Context time at which the running fade is over and the outgoing element is closed. */
+  #fadeEnd = 0;
+  /** Length of the fade armed by the last open (`bgmCrossfadeMs / 1000` of THAT open). */
+  #fadeSeconds = 0;
+  /** The outgoing stream's ramp already runs (a chained fade): the start of the new stream ramps the incoming only. */
+  #outRamped = false;
   #pending = false;
   readonly #missing = new Set<string>();
   readonly #endedListeners = new Set<(path: string) => void>();
@@ -126,6 +162,7 @@ export class MusicPlayer {
   }
 
   snapshot(): MusicSnapshot {
+    this.update();
     const cur = this.#current;
     return {
       filename: this.#filename,
@@ -134,6 +171,8 @@ export class MusicPlayer {
       element: cur?.name ?? null,
       currentTime: cur?.el.currentTime ?? 0,
       loop: cur?.el.loop === true,
+      fading: this.#fading?.path ?? null,
+      crossfade: this.#crossfade,
     };
   }
 
@@ -183,15 +222,19 @@ export class MusicPlayer {
 
   /** `PlayMusic(LPCTSTR, int)`: M3-M6. */
   playMusicPath(path: string, loops: number): boolean {
+    this.update();
     const normal = normalizeResourcePath(path) ?? path;
     // M3: the same file
     if (normal === this.#filename) {
       if (this.isPlaying()) return false;
       const cur = this.#current;
       if (cur && !this.#missing.has(normal)) {
-        // a paused or ended track of the same path restarts from the beginning
+        // a paused or ended track of the same path restarts from the beginning; a fading stream is cut (F5)
+        this.#endFade();
         cur.el.loop = loops <= 0;
         cur.el.currentTime = 0;
+        cur.started = false;
+        this.#gainOf(cur.name)?.set(1, this.#now());
         this.#begin(cur);
         return true;
       }
@@ -199,11 +242,14 @@ export class MusicPlayer {
     return this.#open(normal, loops, this.#missing.has(normal));
   }
 
-  /** M8: `StopMusic()` = pause; the track stays loaded. */
+  /** M8: `StopMusic()` = pause; the track stays loaded. A fade in progress is cut (F5): the outgoing stream is closed. */
   stop(): void {
+    this.update();
     const cur = this.#current;
     if (!cur) return;
     this.#pending = false;
+    this.#endFade();
+    this.#resetGains();
     try {
       cur.el.pause();
     } catch (e) {
@@ -229,6 +275,17 @@ export class MusicPlayer {
     this.stop();
   }
 
+  /**
+   * F3: closes the outgoing element once the context clock has passed the end of a running fade. Called by `Audio.tick()` first in
+   * every step (the hidden-tab pump runs it too), and by `playMusicPath`, `stop` and `snapshot`. No timers.
+   */
+  update(): void {
+    if (this.#crossfade !== 'running') return;
+    const ctx = this.#deps.engine.context;
+    if (!ctx || ctx.currentTime < this.#fadeEnd) return;
+    this.#endFade();
+  }
+
   // ---- internals ------------------------------------------------------------------------------------------------
 
   #musicTable(): MusicTable {
@@ -238,6 +295,21 @@ export class MusicPlayer {
       this.#table = new MusicTable(bundle, () => this.#deps.engine.options.bgmAliasFix);
     }
     return this.#table;
+  }
+
+  /** The context clock in seconds (0 without a context: there are no gains to schedule then either). */
+  #now(): number {
+    return this.#deps.engine.context?.currentTime ?? 0;
+  }
+
+  #gainOf(name: ElementName): ChannelGain | null {
+    return this.#channels.get(name)?.gain ?? null;
+  }
+
+  /** `set(1)` on every channel: a stop, an error or a cut leaves no half-faded gain behind. */
+  #resetGains(): void {
+    const now = this.#now();
+    for (const channel of this.#channels.values()) channel.gain?.set(1, now);
   }
 
   #element(name: ElementName): Channel | null {
@@ -255,7 +327,7 @@ export class MusicPlayer {
     }
     if (!el) return null;
     // each element is connected to the graph ONCE (a second createMediaElementSource on it throws)
-    let gain: AudioNodeLike | null = null;
+    let gain: ChannelGain | null = null;
     const ctx = this.#deps.engine.context;
     const bus = this.#deps.engine.bgmBus;
     if (ctx && bus && typeof ctx.createMediaElementSource === 'function') {
@@ -264,12 +336,12 @@ export class MusicPlayer {
         const g = ctx.createGain();
         source.connect(g);
         g.connect(bus);
-        gain = g;
+        gain = new ChannelGain(g.gain, 1);
       } catch (e) {
         this.#deps.engine.noteError('music-graph', e instanceof Error ? e.message : String(e));
       }
     }
-    const channel: Channel = { el, gain, started: false };
+    const channel: Channel = { el, gain };
     el.addEventListener('ended', () => {
       const cur = this.#current;
       if (cur?.el === el) {
@@ -283,28 +355,86 @@ export class MusicPlayer {
             );
           }
         }
+      } else if (this.#fading?.el === el) {
+        // the outgoing track ended by itself: it is only dropped (F5), the ended listeners hear the newest stream only
+        this.#dropFading();
       }
     });
     el.addEventListener('error', () => {
-      // M11: a 404 or a decode error: the path is missing for good, the stream is dropped
       const cur = this.#current;
       if (cur?.el === el) {
+        // M11: a 404 or a decode error: the path is missing for good, the stream is dropped; the outgoing one goes too (F5)
         this.#missing.add(cur.path);
         this.#deps.log.debug('audio', `music ${cur.path} could not be played`);
         this.#close(cur);
         this.#current = null;
         this.#pending = false;
+        this.#endFade();
+        this.#resetGains();
+      } else if (this.#fading?.el === el) {
+        this.#dropFading();
       }
+    });
+    el.addEventListener('playing', () => {
+      this.#onPlaying(el);
     });
     this.#channels.set(name, channel);
     return channel;
   }
 
+  /** The element of the newest stream reports `playing`: the first time it starts the armed fade (F2). */
+  #onPlaying(el: MediaElementLike): void {
+    const cur = this.#current;
+    if (cur?.el !== el || cur.started) return;
+    cur.started = true;
+    if (this.#crossfade !== 'armed') return;
+    const now = this.#now();
+    const seconds = this.#fadeSeconds;
+    const incoming = this.#gainOf(cur.name);
+    const out = this.#fading;
+    if (!incoming) {
+      this.#crossfade = 'off';
+      return;
+    }
+    if (!out) {
+      // the outgoing track ended meanwhile: nothing to cross with, the new track simply plays
+      incoming.set(1, now);
+      this.#crossfade = 'off';
+      return;
+    }
+    if (!this.#outRamped) this.#gainOf(out.name)?.ramp(0, seconds, now);
+    incoming.ramp(1, seconds, now);
+    this.#fadeEnd = now + seconds;
+    this.#crossfade = 'running';
+  }
+
   /** M4-M6 for a path that may be missing. */
   #open(path: string, loops: number, knownMissing: boolean): boolean {
-    this.#closeCurrent();
+    // what the path needs is decided before anything is closed: a fade keeps the old stream alive
+    const url = this.#playableUrl(path, knownMissing);
+    const plan = url === null ? null : this.#fadePlan();
+    if (plan === null) this.#closeAll();
     this.#filename = path;
-    if (knownMissing || path.startsWith('missing:')) return false;
+    if (url === null) return false;
+    if (plan !== null) return this.#fadeStart(plan, path, loops, url);
+    const ch = this.#element('A');
+    if (!ch) {
+      this.#missing.add(path);
+      return false;
+    }
+    const stream: Stream = { path, name: 'A', el: ch.el, started: false };
+    this.#current = stream;
+    ch.gain?.set(1, this.#now());
+    ch.el.loop = loops <= 0; // M5
+    ch.el.preload = 'auto';
+    ch.el.src = url;
+    this.#begin(stream);
+    return true;
+  }
+
+  /** The URL of a path that can be played, `null` for a missing, unsupported or not client-visible one (M4: silence). */
+  #playableUrl(path: string, knownMissing: boolean): string | null {
+    if (knownMissing || path.startsWith('missing:')) return null;
     const ext = extensionOf(path);
     const codecs = this.codecs();
     const playable =
@@ -312,20 +442,86 @@ export class MusicPlayer {
     if (!playable) {
       if (ext === 'ogg') this.#unsupportedSeen = true;
       this.#missing.add(path);
-      return false;
+      return null;
     }
     const url = this.#deps.assetUrl(path);
     if (url === '') {
       this.#missing.add(path);
+      return null;
+    }
+    return url;
+  }
+
+  /**
+   * F1: whether the open fades (and from what). The option is read NOW (a running fade never changes with it); a fade needs a
+   * running context, an audible old stream (it reported `playing`, is not paused, ended, failed or pending) and both channel gains.
+   */
+  #fadePlan(): FadePlan | null {
+    const engine = this.#deps.engine;
+    const ms = engine.options.bgmCrossfadeMs;
+    if (!(ms > 0) || engine.state !== 'running') return null;
+    const cur = this.#current;
+    if (!cur) return null;
+    const seconds = ms / 1000;
+    if (this.#crossfade === 'armed') {
+      // F4: the incoming has not started; its channel is freed for the new track
+      return this.#gainOf(cur.name) ? { kind: 'rearm', seconds } : null;
+    }
+    if (this.#crossfade === 'running') {
+      // an incoming that has ended or failed is not audible: that open is a plain start, which cuts the outgoing too
+      if (cur.el.ended || cur.el.error) return null;
+      return this.#fading && this.#gainOf(cur.name) && this.#gainOf(this.#fading.name)
+        ? { kind: 'chain', seconds }
+        : null;
+    }
+    if (!cur.started || this.#pending || cur.el.paused || cur.el.ended || cur.el.error) return null;
+    const other: ElementName = cur.name === 'A' ? 'B' : 'A';
+    if (!this.#gainOf(cur.name)) return null;
+    // the second element is created at the first fade (the default path never makes it)
+    if (!this.#element(other)?.gain) return null;
+    return { kind: 'start', seconds };
+  }
+
+  /** F2/F4: the new stream takes a channel, the old one becomes (or stays) the outgoing stream; the ramps start at `playing`. */
+  #fadeStart(plan: FadePlan, path: string, loops: number, url: string): boolean {
+    const cur = this.#current;
+    const old = this.#fading;
+    // `start` takes the other channel, `rearm` the (closed) incoming's, `chain` the cut outgoing's
+    const name: ElementName | null =
+      plan.kind === 'start'
+        ? cur?.name === 'A'
+          ? 'B'
+          : 'A'
+        : plan.kind === 'rearm'
+          ? (cur?.name ?? null)
+          : (old?.name ?? null);
+    const ch = name === null ? undefined : this.#channels.get(name);
+    if (!cur || !name || !ch || (plan.kind === 'chain' && !old)) {
+      // the plan promised all of it; should it fail anyway the open is a failed open (silence)
+      this.#closeAll();
       return false;
     }
-    const ch = this.#element('A');
-    if (!ch) {
-      this.#missing.add(path);
-      return false;
+    const now = this.#now();
+    if (plan.kind === 'start') {
+      this.#fading = cur;
+      this.#outRamped = false;
+    } else if (plan.kind === 'rearm') {
+      // the incoming is closed, the old stream keeps playing and fades when the new one starts
+      this.#close(cur);
+    } else if (old) {
+      // a fade is running: the old outgoing is cut at once, the incoming turns outgoing and fades out from where it is
+      this.#close(old);
+      this.#gainOf(old.name)?.set(0, now);
+      this.#gainOf(cur.name)?.ramp(0, plan.seconds, now);
+      this.#fading = cur;
+      this.#outRamped = true;
     }
-    const stream: Stream = { path, name: 'A', el: ch.el };
+    const stream: Stream = { path, name, el: ch.el, started: false };
     this.#current = stream;
+    this.#pending = false;
+    this.#crossfade = 'armed';
+    this.#fadeSeconds = plan.seconds;
+    ch.gain?.set(0, now);
     ch.el.loop = loops <= 0; // M5
     ch.el.preload = 'auto';
     ch.el.src = url;
@@ -348,10 +544,14 @@ export class MusicPlayer {
     try {
       const p = stream.el.play();
       void p.catch((e: unknown) => {
-        // a NotAllowedError keeps the track pending for the next unlock; anything else is a play failure
+        // a NotAllowedError keeps the track pending for the next gesture (F6: also the incoming of a fade, whose element was
+        // never primed); a running context has no unlock listeners left, so they are armed again; anything else is a play failure
         const name = e instanceof Error ? e.name : '';
         if (name === 'NotAllowedError') {
-          if (this.#current === stream) this.#pending = true;
+          if (this.#current === stream) {
+            this.#pending = true;
+            this.#deps.engine.awaitGesture();
+          }
         } else {
           this.#deps.engine.noteError('music-play', e instanceof Error ? e.message : String(e));
         }
@@ -390,6 +590,30 @@ export class MusicPlayer {
     this.#pending = false;
   }
 
+  /** A plain start: the newest AND the outgoing stream are closed, no fade is left armed. */
+  #closeAll(): void {
+    this.#closeCurrent();
+    this.#endFade();
+  }
+
+  /** Closes the outgoing stream and clears the fade (the end of a fade, a cut, a stop). */
+  #endFade(): void {
+    const out = this.#fading;
+    this.#fading = null;
+    if (out) this.#close(out);
+    this.#crossfade = 'off';
+    this.#outRamped = false;
+  }
+
+  /** The outgoing stream ended or failed by itself: it is dropped; an armed fade stays armed (the new track just plays). */
+  #dropFading(): void {
+    const out = this.#fading;
+    this.#fading = null;
+    if (out) this.#close(out);
+    if (this.#crossfade === 'running') this.#crossfade = 'off';
+    this.#outRamped = false;
+  }
+
   #close(stream: Stream): void {
     try {
       stream.el.pause();
@@ -401,7 +625,7 @@ export class MusicPlayer {
   }
 
   dispose(): void {
-    this.#closeCurrent();
+    this.#closeAll();
     this.#endedListeners.clear();
   }
 }

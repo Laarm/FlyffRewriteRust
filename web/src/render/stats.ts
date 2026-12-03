@@ -6,6 +6,8 @@ import type { QualityTier } from './quality';
 /** Names of the passes of Plan/41 section 2.4 (draw calls are counted per pass). */
 export type PassName =
   | 'clear'
+  // ---- render-env (doc 41 §13.2, task render-env): the projected shadow map, between the clear and the sky
+  | 'shadowMap'
   | 'sky'
   | 'terrain'
   | 'opaque'
@@ -61,6 +63,9 @@ export interface RenderStats {
   contextLost: number;
   contextRestored: number;
   tier: QualityTier;
+  // ---- render-tiers (task render-tiers, WP-REND-35)
+  /** The resident GPU bytes still exceed `vramBudgetMb` after the residency trim (the referenced resources alone exceed it). */
+  vramOver: boolean;
 }
 
 /**
@@ -115,6 +120,7 @@ export function emptyStats(tier: QualityTier = 'medium'): RenderStats {
     contextLost: 0,
     contextRestored: 0,
     tier,
+    vramOver: false,
   };
 }
 

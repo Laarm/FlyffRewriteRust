@@ -82,6 +82,8 @@ interface Bucket {
   gpuBytes: number;
   /** Creations of the storage (growth and context restore). */
   allocations: number;
+  /** The anisotropy parameter set on `tex` (render-tiers). */
+  anisotropy: number;
 }
 
 interface Entry {
@@ -110,6 +112,9 @@ export interface TerrainPoolDeps {
   readonly onMissing?: (path: string, reason: string) => void;
   /** `gl.getError()` after every upload (tests). */
   readonly checkErrors?: boolean;
+  // ---- render-tiers (task render-tiers, WP-REND-35)
+  /** Read at plan time and when a bucket is allocated (`RenderOptions.fullMips` / `anisotropy`); absent = the original (4 levels, no anisotropy). */
+  readonly options?: () => { fullMips: boolean; anisotropy: number };
 }
 
 export interface BucketInfo {
@@ -119,6 +124,11 @@ export interface BucketInfo {
   readonly used: number;
   readonly gpuBytes: number;
   readonly allocations: number;
+  // ---- render-tiers (WP-REND-35)
+  /** Mip levels of the bucket storage (4, or the whole chain of a bucket allocated under `fullMips`). */
+  readonly levels: number;
+  /** The `TEXTURE_MAX_ANISOTROPY_EXT` set on the bucket array now (1 = off). */
+  readonly anisotropy: number;
 }
 
 function bucketKeyOf(pixel: GlUpload, w: number, h: number, levels: number): string {
@@ -203,7 +213,11 @@ export function classifyTerrainTexture(
 ): { readonly kind: 'bucket' | 'fallback'; readonly key: string } {
   const plan = planDdsUpload(meta, SAMPLER_PRESETS.world, options);
   if (plan.levels.length >= BUCKET_LEVELS) {
-    return { kind: 'bucket', key: bucketKeyOf(meta.pixel, plan.width, plan.height, BUCKET_LEVELS) };
+    // the level count of the plan: 4 at the default options, the whole chain of the file under `fullMips` (render-tiers)
+    return {
+      kind: 'bucket',
+      key: bucketKeyOf(meta.pixel, plan.width, plan.height, plan.levels.length),
+    };
   }
   return {
     kind: 'fallback',
@@ -245,6 +259,8 @@ export class TerrainTexturePool {
       used: b.slices.filter((s) => s !== null).length,
       gpuBytes: b.gpuBytes,
       allocations: b.allocations,
+      levels: b.levels,
+      anisotropy: b.anisotropy,
     }));
   }
 
@@ -258,12 +274,46 @@ export class TerrainTexturePool {
   }
 
   private planOptions(): PlanOptions {
+    // ---- render-tiers: the live options (the original: 4 levels, no anisotropy)
+    const o = this.deps.options?.() ?? { fullMips: false, anisotropy: 1 };
     return {
       s3tc: this.deps.caps.s3tc,
-      fullMips: false,
-      anisotropy: 1,
+      fullMips: o.fullMips,
+      anisotropy: o.anisotropy,
       maxAnisotropy: this.deps.caps.maxAnisotropy,
     };
+  }
+
+  /** The anisotropy the live options ask for on this device (1 = off or no extension). */
+  private anisotropyNow(): number {
+    if (this.deps.caps.anisotropyParam === null) return 1;
+    const o = this.planOptions();
+    return Math.max(1, Math.min(o.anisotropy, o.maxAnisotropy));
+  }
+
+  /**
+   * Sets the anisotropy of the live options on every allocated bucket array in place (no re-upload). Buckets allocated later read the
+   * live options when they are created. Returns the number of buckets changed.
+   */
+  reapplyAnisotropy(): number {
+    const param = this.deps.caps.anisotropyParam;
+    if (param === null || this.lost) return 0;
+    const value = this.anisotropyNow();
+    const gl = this.deps.renderer.getContext();
+    const state: TextureStateLike = this.deps.renderer.state;
+    let n = 0;
+    for (const b of this.buckets) {
+      if (b.tex === null || b.anisotropy === value) continue;
+      state.bindTexture(GL.TEXTURE_2D_ARRAY, b.tex);
+      try {
+        gl.texParameterf(GL.TEXTURE_2D_ARRAY, param, value);
+        b.anisotropy = value;
+        n++;
+      } finally {
+        state.unbindTexture();
+      }
+    }
+    return n;
   }
 
   /** A handle of terrain texture `id` (`path` is the VFS path `world/texture/<file>`); loads it on first use. */
@@ -366,13 +416,18 @@ export class TerrainTexturePool {
       return;
     }
     const regular = plan.levels.length >= BUCKET_LEVELS;
-    const key = bucketKeyOf(meta.pixel, plan.width, plan.height, BUCKET_LEVELS);
+    // ---- render-tiers (WP-REND-35): under `fullMips` a bucket holds the whole chain of the file (the plan's level count); the bucket key
+    // carries the level count, so the 4-level buckets of before stay as they are and only textures loaded from now on use the others
+    const bucketLevels = plan.levels.length;
+    const key = bucketKeyOf(meta.pixel, plan.width, plan.height, bucketLevels);
     let bucket = regular ? this.findBucket(key) : undefined;
-    if (regular && !bucket) bucket = this.createBucket(meta.pixel, plan.width, plan.height, false);
+    if (regular && !bucket) {
+      bucket = this.createBucket(meta.pixel, plan.width, plan.height, false, bucketLevels);
+    }
     if (bucket && regular) {
       const data = blobLevelData(blob);
       const levels: SliceLevel[] = plan.levels
-        .slice(0, BUCKET_LEVELS)
+        .slice(0, bucket.levels)
         .map((l: PlannedLevel) => ({ w: l.width, h: l.height, data: data(l) }));
       this.enqueue(e, bucket, levels);
       return;
@@ -418,6 +473,7 @@ export class TerrainTexturePool {
     w: number,
     h: number,
     fallback: boolean,
+    levelCount: number = BUCKET_LEVELS,
   ): Bucket | undefined {
     const fbKey = bucketKeyOf('rgba8', FALLBACK_SIZE, FALLBACK_SIZE, BUCKET_LEVELS);
     const haveFallback = this.buckets.some((b) => b.key === fbKey);
@@ -428,11 +484,11 @@ export class TerrainTexturePool {
     const external = this.samplerTexture(index);
     const b: Bucket = {
       index,
-      key: bucketKeyOf(pixel, w, h, BUCKET_LEVELS),
+      key: bucketKeyOf(pixel, w, h, levelCount),
       pixel,
       w,
       h,
-      levels: BUCKET_LEVELS,
+      levels: levelCount,
       internalFormat: lay.internalFormat,
       format: lay.format,
       type: lay.type,
@@ -443,6 +499,7 @@ export class TerrainTexturePool {
       external,
       gpuBytes: 0,
       allocations: 0,
+      anisotropy: 1,
     };
     this.buckets.push(b);
     return b;
@@ -508,6 +565,11 @@ export class TerrainTexturePool {
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_WRAP_T, GL.REPEAT);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_BASE_LEVEL, 0);
       gl.texParameteri(GL.TEXTURE_2D_ARRAY, GL.TEXTURE_MAX_LEVEL, b.levels - 1);
+      // ---- render-tiers: a bucket allocated (or re-allocated by growth and context restore) reads the live anisotropy
+      const aniso = this.anisotropyNow();
+      const param = this.deps.caps.anisotropyParam;
+      if (param !== null && aniso > 1) gl.texParameterf(GL.TEXTURE_2D_ARRAY, param, aniso);
+      b.anisotropy = aniso;
       b.tex = tex;
       b.capacity = capacity;
       b.allocations++;

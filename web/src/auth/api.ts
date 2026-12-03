@@ -4,6 +4,8 @@
 // "Oops. Try again."). The password never reaches this module: callers pass the `pwhash` of `legacyPwHash`.
 // `fetch` is injectable for tests.
 
+import type { ServerStatus } from '../stores/session';
+
 /** A failed lobby request. `http: 0` = the request never got an answer. */
 export interface LobbyFailure {
   readonly http: number;
@@ -97,6 +99,29 @@ export async function fetchBootstrap(fetchFn: FetchFn = fetch): Promise<unknown>
   const res = await fetchFn('/api/bootstrap', { cache: 'no-store' });
   if (!res.ok) throw new Error(`GET /api/bootstrap: HTTP ${String(res.status)}`);
   return await res.json();
+}
+
+const SERVER_STATUSES: readonly string[] = ['open', 'maintenance', 'shutting_down', 'full'];
+
+/**
+ * The `status` of `GET /api/bootstrap` alone (no-store), for the login screen to refresh the line under its fields
+ * without a page reload (WP-AUTH-18: the operator switches the maintenance mode while the screen is open). Unlike
+ * `fetchBootstrap` it never throws: a network error, a non-200 answer, a body that is not JSON and an unknown value
+ * all give `null`, and `null` leaves the stored status alone.
+ */
+export async function fetchServerStatus(fetchFn: FetchFn = fetch): Promise<ServerStatus | null> {
+  try {
+    const res = await fetchFn('/api/bootstrap', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const body: unknown = await res.json();
+    if (typeof body !== 'object' || body === null) return null;
+    const status = (body as Record<string, unknown>)['status'];
+    return typeof status === 'string' && SERVER_STATUSES.includes(status)
+      ? (status as ServerStatus)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `POST /api/login {account, pwhash, force}`. */

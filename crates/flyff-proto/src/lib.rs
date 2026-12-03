@@ -39,7 +39,7 @@ pub mod limits;
 
 pub use frame::{
     BATCH_TAIL_MAX, EncodedMsg, ProtoError, SessionOutbox, decode_batch, decode_client,
-    decode_client_msg,
+    decode_client_msg, scan_batch,
 };
 pub use limits::{LimitViolation, Limits};
 

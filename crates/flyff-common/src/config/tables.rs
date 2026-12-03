@@ -51,7 +51,7 @@ config_tables! {
         hide_fashion: bool = true; Startup Both client -; "ServerCommon.h:38 __HIDE_FASHION"; "19-items-and-economy"; None; "hide 5 costume parts (HIDE_COAT 0xAA000007 / 0x8900)";
         hide_pets: bool = true; Startup Client client -; "ServerCommon.h:39 __HIDE_PETS"; "45-client-game-screens"; None; "option to hide pets and make them untargetable";
         holycross_support_gw: bool = true; Startup Server - -; "ServerCommon.h:40 __HOLYCROSS_SUPPORT_GW"; "21-social-systems"; None; "Holy Cross caster gets 1 GC point when the target dies";
-        ignore_npc_dialogue: bool = true; Startup Client client -; "ServerCommon.h:41 __IGNORE_NPC_DIALOGUE"; "45-client-game-screens"; None; "option to hide NPC speech";
+        ignore_npc_dialogue: bool = true; Startup Client client -; "ServerCommon.h:41 __IGNORE_NPC_DIALOGUE"; "45-client-game-screens"; None; "option to hide NPC speech: true offers the option \"ignore NPC dialogue\" (default off) and honours it; false hides the option and an NPC always speaks (the define adds the option, its check box and the two tests in OnChat)";
         improved_block_calculation: bool = true; Startup Both client -; "ServerCommon.h:42 __IMPROVED_BLOCK_CALCULATION"; "17-combat-skills-buffs"; None; "block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block";
         improved_pets: bool = true; Startup Sim client -; "ServerCommon.h:43 __IMPROVED_PETS"; "18-movement-and-ai/19-items-and-economy"; None; "pets copy owner speed; pet fSpeed ×2.8 at load; equipping a ride dismisses pets";
         improved_spiritbomb: bool = true; Startup Server - -; "ServerCommon.h:44 __IMPROVED_SPIRITBOMB"; "17-combat-skills-buffs"; None; "Spirit Bomb without MP-percent scaling";
@@ -72,7 +72,7 @@ config_tables! {
         no_arrows_poster: bool = true; Startup Both client -; "ServerCommon.h:59 __NO_ARROWS_POSTER"; "17-combat-skills-buffs/19-items-and-economy"; None; "arrows, charms, posters not consumed";
         no_asal_mp: bool = true; Startup Server - -; "ServerCommon.h:60 __NO_ASAL_MP"; "17-combat-skills-buffs"; None; "Asalraalaikum uses the normal magic formula, no MP drain";
         no_couple_cd: bool = true; Startup Server - -; "ServerCommon.h:61 __NO_COUPLE_CD"; "21-social-systems"; None; "couple proposal cooldown 0 (vanilla 86 400 s)";
-        no_guidesystem: bool = true; Startup Client client -; "ServerCommon.h:62 __NO_GUIDESYSTEM"; "45-client-game-screens"; None; "guide pang removed (guide windows not built)";
+        no_guidesystem: bool = true; Startup Client client -; "ServerCommon.h:62 __NO_GUIDESYSTEM"; "45-client-game-screens"; None; "RESERVED, nothing to switch (D-024): true is the repack value and what the client always does, the guide pang system is removed; the guide windows (APP_GUIDE, APP_GUIDE_SELECTION, APP_GUIDE_TEXT, APP_INFOPANG, APP_TUTORIAL_VIEW) are not built in v1 (F-256 DROP), so false has nothing to bring back and changes nothing";
         no_hop_cost: bool = true; Startup Server - -; "ServerCommon.h:63 __NO_HOP_COST"; "17-combat-skills-buffs"; None; "Hit of Penya costs no penya";
         no_party_gw_join: bool = true; Startup Server - -; "ServerCommon.h:64 __NO_PARTY_GW_JOIN"; "21-social-systems"; None; "no party join in GW/GC1:1 maps or GC state 1";
         no_pet_life: bool = true; Startup Both client -; "ServerCommon.h:65 __NO_PET_LIFE"; "19-items-and-economy"; None; "pets never die (GetLife() = 1)";
@@ -106,7 +106,7 @@ config_tables! {
         targetsave: bool = true; Startup Client client -; "ServerCommon.h:94 __TARGETSAVE"; "43-client-input-camera"; None; "target persists after a kill (AoE)";
         teleportation_system: bool = true; Startup Both client -; "ServerCommon.h:95 __TELEPORTATION_SYSTEM"; "15-world-and-visibility/45-client-game-screens"; None; "teleport window from teleport16.inc (TELE16 0xAA000005)";
         trails: bool = true; Startup Client client -; "ServerCommon.h:96 __TRAILS"; "41-client-rendering"; None; "colourful character trails";
-        update_taskbar: bool = true; Startup Client client -; "ServerCommon.h:97 __UPDATE_TASKBAR"; "42-client-ui-framework"; None; "centred taskbar menu";
+        update_taskbar: bool = true; Startup Client client -; "ServerCommon.h:97 __UPDATE_TASKBAR"; "42-client-ui-framework"; None; "RESERVED, no visible effect (D-024): the define places the start menu at the left edge of the taskbar window, without it at x = 0 for the taskbar position (the original fixes m_nPosition = TASKBAR_BOTTOM and the taskbar is the full device width), the same place; the rewritten taskbar is always at the bottom, full width, so both values open the menu at x = 0";
         v21_levelup_sfx: bool = true; Startup Client client -; "ServerCommon.h:98 __V21_LEVELUP_SFX"; "41-client-rendering"; None; "job-coloured level-up SFX";
         wand_autoattacks: bool = true; Startup Both client -; "ServerCommon.h:99 __WAND_AUTOATTACKS"; "17-combat-skills-buffs"; None; "wand ATK = (INT−12)·fMagicWAND + Lv·1.2, charge multiplier 1.0";
         welcome_notice: bool = true; Startup Server - -; "ServerCommon.h:100 __WELCOME_NOTICE"; "23-gm-admin-chat"; None; "gameplay.welcome_messages sent at login";
@@ -124,7 +124,7 @@ config_tables! {
         fix_ranger_roller: bool = true; Startup Sim client -; "ServerCommon.h:114 __FIX_RANGER_ROLLER"; "31-shared-sim"; None; "stop before a ranged attack; abort when out of range (MoverMove.cpp:233-246, MoverSkill.cpp:3323)";
         hop_scaling_fix: bool = true; Startup Server - -; "ServerCommon.h:116 __HOP_SCALING_FIX"; "17-combat-skills-buffs"; None; "Hit of Penya without extra ×destData scaling";
         wrong_pw_fix: bool = true; Startup Server - -; "ServerCommon.h:123 __WRONG_PW_FIX"; "12-lobby-accounts-sessions"; Some("PL-031"); "wrong-password lock 1 s / 5 s instead of 15 s / 15 min (PL-031)";
-        yoyo_model_fix: bool = true; Startup Client client -; "ServerCommon.h:124 __YOYO_MODEL_FIX"; "41-client-rendering"; None; "yo-yo SFX uses the equipped weapon mesh";
+        yoyo_model_fix: bool = true; Startup Client client -; "ServerCommon.h:124 __YOYO_MODEL_FIX"; "41-client-rendering"; None; "yo-yo SFX uses the equipped weapon mesh: true copies the model of the thrower's right-hand weapon into part 0 of the flying yo-yo effect (CreateSfxYoYo), false keeps the mesh the effect brings";
     }
     gameplay Gameplay ClientGameplay {
         max_pack_item: u32 = 9_999; InitOnly Both client -; "ServerCommon.h:154 __MAX_PACK_ITEM"; "14-game-data-and-vfs/19-items-and-economy"; None; "every prop with dwPackMax > 1 gets this stack size at load";

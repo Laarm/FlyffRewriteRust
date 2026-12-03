@@ -30,6 +30,10 @@ export interface FxStats {
   /** Event balloons handed to the renderer and papering changes forwarded (`m7.ts`). */
   balloons: number;
   papering: number;
+  // ---- render-trails (WP-REND-31)
+  /** Sword-trail requests (`SwordTrail`) and clears (`SwordTrailClear`) handed to the renderer (`trails.ts`). */
+  swordTrails: number;
+  swordTrailClears: number;
 }
 
 export interface FxRuntime {
@@ -67,6 +71,8 @@ export function fxRuntime(ctx: ClientContext): FxRuntime {
       scaleSteps: 0,
       balloons: 0,
       papering: 0,
+      swordTrails: 0,
+      swordTrailClears: 0,
     },
     levels: new Map(),
     fx: () => ctx.render?.fx,

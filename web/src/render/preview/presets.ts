@@ -22,6 +22,8 @@ export type PreviewPresetName =
   | 'inventory'
   | 'statusPortrait'
   | 'modelView'
+  /** The try-on viewer of the model view window (task ui-help-gm): the paper doll's view, moved by `PreviewHandle.setView`. */
+  | 'tryOn'
   | 'beautyHair'
   | 'hairKind'
   | 'faceKind'
@@ -36,10 +38,18 @@ export type PreviewPresetName =
   | 'petKind6'
   | 'buffPet';
 
+/** `MOP_NO_TRANS` of the motion option word (flyff-sim `types.rs`): the motion starts without a transition from the old pose. */
+export const MOP_NO_TRANS = 4;
+
 /** One motion of a sequence: `loop` is an `ANILOOP_*` value (1 play, 4 loop). */
 export interface PreviewMotion {
   readonly mti: number;
   readonly loop: 1 | 4;
+  /**
+   * The option word of the motion (`MOP_*`); absent = `0`: the motion is BLENDED from the old pose (`SetMotionBlending( TRUE )`, the
+   * character-select `SetMotion`, `WndTitle.cpp:2326-2340`). `MOP_NO_TRANS` = a motion that is simply loaded (`LoadMotion`).
+   */
+  readonly option?: number;
 }
 
 export interface PreviewPreset {
@@ -206,6 +216,14 @@ export const PREVIEW_PRESETS: Readonly<Record<PreviewPresetName, PreviewPreset>>
     translateY: STATUS_PORTRAIT_PREVIEW_SOURCE.translateY,
     rotYDeg: STATUS_PORTRAIT_PREVIEW_SOURCE.rotYDeg,
   },
+  // the try-on viewer of `APP_MODEL_VIEW` (`CWndModelView::OnDraw`): the paper doll's view (eye (0, 0.7, -3.5), look-at (0, 0, 3), height cot(pi / 8)); `setView` turns, pans and zooms it on the camera
+  tryOn: {
+    name: 'tryOn',
+    camera: INVENTORY_CAMERA,
+    scale: INVENTORY_PREVIEW_SOURCE.scale,
+    translateY: INVENTORY_PREVIEW_SOURCE.translateY,
+    rotYDeg: INVENTORY_PREVIEW_SOURCE.rotYDeg,
+  },
   // the item model viewer frames the model by its bounds (see `PreviewRenderer`): the transform is the identity
   modelView: { name: 'modelView', camera: SLOT_CAMERA, scale: 1, translateY: 0 },
   // the beauty shops and the sex-change window (`CWndBeautyShop::OnDraw`, `CWndFaceShop::OnDraw`, `CWndChangeSex::OnDraw`,
@@ -323,9 +341,11 @@ export const PREVIEW_ENV: EnvLight = {
 };
 
 /**
- * The motions a slot asks for (Plan/41 section 21.2): the selected character-select slot plays `MTI_GETUP` (1 play)
- * then `MTI_RUN` (loop; `features.run_on_charselect`, else it stands), the others `MTI_SIT` (1 play) then
- * `MTI_SITSTAND` (loop); character creation stands (`MTI_STAND2` for a female), the paper doll and the portrait stand.
+ * The motions a slot asks for when its selection CHANGES (Plan/41 section 21.2; `CWndSelectChar::SelectCharacter` and `Process`,
+ * `WndTitle.cpp:1536-1595, 2337-2356`): the slot that becomes selected plays `MTI_GETUP` (1 play) then `MTI_RUN` (loop;
+ * `features.run_on_charselect`, else it stands), the slot that stops being selected `MTI_SIT` (1 play) then `MTI_SITSTAND` (loop); both
+ * are BLENDED from the pose the slot has at that moment. Character creation stands (`MTI_STAND2` for a female), the paper doll and the
+ * portrait stand. What a slot shows when the screen OPENS is `previewArrivalMotions`.
  */
 export function previewMotions(
   preset: PreviewPresetName,
@@ -355,5 +375,73 @@ export function previewMotions(
   ];
 }
 
-/** The preview rate cap (frames per second): the task statement asks for at most 15 fps. */
+/**
+ * What a slot shows when its preview OPENS. The character select does not play the get-up or the sit-down when it appears
+ * (`CWndSelectChar::UpdateCharacter`, `WndTitle.cpp:1902-1927`): the selected character is loaded straight into `MTI_RUN` (or
+ * `MTI_STAND` without `features.run_on_charselect`) and the others into `MTI_SITSTAND`, with no transition (`LoadMotion`, no
+ * `SetMotion`); only a CHANGE of the selection plays `previewMotions`. Every other preset opens with its `previewMotions` chain.
+ */
+export function previewArrivalMotions(
+  preset: PreviewPresetName,
+  selected: boolean,
+  runOnCharSelect = true,
+  sex: 0 | 1 = 0,
+): PreviewMotion[] {
+  if (preset !== 'charSelect') return previewMotions(preset, selected, runOnCharSelect, sex);
+  if (selected) {
+    return [{ mti: runOnCharSelect ? MTI_RUN : MTI_STAND, loop: 4, option: MOP_NO_TRANS }];
+  }
+  return [{ mti: MTI_SITSTAND, loop: 4, option: MOP_NO_TRANS }];
+}
+
+/**
+ * Every motion a preview of `preset` can be asked for in its lifetime, whichever way its selection goes: the simulation needs the
+ * clip of a motion before it can play it, and a clip that is fetched when the switch happens would leave the character frozen (and
+ * the next one popping) until it arrives. The preview is added with these, so the clips of the whole sequence are resident at once.
+ */
+export function previewRepertoire(
+  preset: PreviewPresetName,
+  runOnCharSelect = true,
+  sex: 0 | 1 = 0,
+): number[] {
+  const all = [
+    ...previewArrivalMotions(preset, true, runOnCharSelect, sex),
+    ...previewArrivalMotions(preset, false, runOnCharSelect, sex),
+    ...previewMotions(preset, true, runOnCharSelect, sex),
+    ...previewMotions(preset, false, runOnCharSelect, sex),
+  ];
+  return [...new Set(all.map((m) => m.mti))];
+}
+
+/** The rate of a preview that is drawn on a timer (frames per second): the task statement of WP-REND-06 asks for at most 15 fps. */
 export const MAX_PREVIEW_FPS = 15;
+
+/** The simulation steps at 60 Hz: the clock of every animated preview (a preview is drawn at most once per simulation step). */
+export const PREVIEW_SIM_HZ = 60;
+
+/**
+ * The ceiling of every preview's rate: the simulation's (a preview is drawn at most once per simulation step, the simulation runs at 60 Hz).
+ */
+export const DISPLAY_PREVIEW_FPS = PREVIEW_SIM_HZ;
+
+/**
+ * The rate of the three models of the character select: a fixed 30 fps for the selected and the unselected slots alike (owner order of
+ * 2026-11-11). It is every second simulation step, so it does not depend on the display's rate or on the jitter of its clock.
+ */
+export const CHARSELECT_PREVIEW_FPS = 30;
+
+/**
+ * The rate of an animated preview of `preset` that does not ask for another one: the character select 30 times a second, every other window
+ * (the paper doll, the portrait, the creation window, the pets, the model viewer) 15 times a second.
+ */
+export function previewFps(preset: PreviewPresetName): number {
+  return preset === 'charSelect' ? CHARSELECT_PREVIEW_FPS : MAX_PREVIEW_FPS;
+}
+
+/**
+ * How many simulation steps one drawn frame of a preview at `fps` spans: 2 for 30 fps, 4 for 15 fps, 1 for the simulation's own 60.
+ * The rate is a whole number of steps, so a 60 Hz display with a jittery clock and a 144 Hz display both get an even cadence.
+ */
+export function stepsPerDraw(fps: number): number {
+  return Math.max(1, Math.round(PREVIEW_SIM_HZ / Math.max(1, fps)));
+}

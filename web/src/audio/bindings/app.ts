@@ -9,6 +9,9 @@
 //   Loading (`worldChange`): the `Replace` observer already reset the director (`bindings/net.ts`, pre-phase)
 //   Loading (`reattach`) and Reconnecting: nothing, the music continues and the director keeps its state
 //   Loading -> InGame: the director ticks start (the world BGM starts within two ticks); the jingle files are warmed
+//   the Ogg notice (§11.9): due at the first `InGame` state after a track was refused, DELIVERED by the first `tick()` in `InGame`, not by
+//       the screen change itself: the HUD module's subscriber runs `openField()` for the same change, which empties the chat ring
+//       (`CWndMgr::OpenField`), so a line posted from `onScreen` was wiped right after it (D-011)
 //   `pagehide`: pause
 
 import { BGM_TITLE } from '../../gen/defs/sound';
@@ -43,6 +46,11 @@ const TITLE_STATES: ReadonlySet<ScreenState['s']> = new Set([
 export interface AppBinding {
   /** Called on every screen change. */
   onScreen(screen: ScreenState): void;
+  /**
+   * Called on every audio tick: posts the Ogg notice (once per page) at the first tick in `InGame` after a track was refused. By then
+   * the field is open (the chat ring is emptied by `openField()` at the screen change), so the line stays (§11.9).
+   */
+  tick(): void;
   pageHide(): void;
 }
 
@@ -74,10 +82,7 @@ export function createAppBinding(deps: AppBindingDeps): AppBinding {
           break;
         case 'InGame':
           if (prev === 'Loading') deps.preload?.onWorldEntered();
-          if (!noticed && deps.music.unsupportedCodecSeen) {
-            noticed = true;
-            deps.notice(AUDIO_TEXT_OGG_UNSUPPORTED);
-          }
+          // the Ogg notice is not posted here: see `tick()`
           break;
         case 'Boot':
         case 'Connecting':
@@ -88,6 +93,12 @@ export function createAppBinding(deps: AppBindingDeps): AppBinding {
         case 'Reloading':
         case 'Fatal':
           break;
+      }
+    },
+    tick() {
+      if (previous === 'InGame' && !noticed && deps.music.unsupportedCodecSeen) {
+        noticed = true;
+        deps.notice(AUDIO_TEXT_OGG_UNSUPPORTED);
       }
     },
     pageHide() {

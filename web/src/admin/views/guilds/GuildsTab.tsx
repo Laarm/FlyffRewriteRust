@@ -18,6 +18,7 @@ import {
 import type { GuildRow } from '../../gen/dto';
 import { getRoute, navigate } from '../../stores/route';
 import { formatDateTime, formatNumber } from '../players/format';
+import type { GuildHouseBriefDto } from '../../gen/dto';
 import { useDebounced } from '../players/hooks';
 import { openCharacter } from '../players/rowMenu';
 import { useGuildsChanged } from './changes';
@@ -42,6 +43,13 @@ export function openGuild(id: number): void {
 
 export function guildName(g: Pick<GuildRow, 'id' | 'name' | 'named'>): string {
   return g.named ? g.name : G.list.unnamed(g.id);
+}
+
+/** The house column: `-` without a house, `expires <date>` while the upkeep runs, `expired` after (WP-ADMIN-31). */
+export function houseText(house: GuildHouseBriefDto | null): string {
+  if (house === null) return G.list.house.none;
+  if (house.expired || house.upkeep_until === 0) return G.list.house.expired;
+  return G.list.house.until(formatDateTime(house.upkeep_until));
 }
 
 export function GuildsTab({ route }: TabProps) {
@@ -152,7 +160,12 @@ export function GuildsTab({ route }: TabProps) {
         ),
       text: (g) => g.war?.enemy_name ?? '',
     },
-    { id: 'house', header: G.list.columns.house, cell: () => G.list.house, text: () => '' },
+    {
+      id: 'house',
+      header: G.list.columns.house,
+      cell: (g) => houseText(g.house),
+      text: (g) => houseText(g.house),
+    },
     {
       id: 'created',
       header: G.list.columns.created,

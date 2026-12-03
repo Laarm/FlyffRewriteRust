@@ -32,6 +32,8 @@ import { magicAct, meleeAct, rangeAct, specialAct, useMotionOf, isComboMsg } fro
 import { AF, OBJMSG } from './constants';
 import { decideDamageDisplay, SHOW_ALL_RADIUS } from './damageDisplay';
 import { DAMAGE_RING, type CombatRuntime } from './runtime';
+// ---- render-env (doc 41 §19.3, task render-env)
+import { registerStunHandlers } from './stun';
 
 const OWNER = 'combat';
 
@@ -365,4 +367,6 @@ export function registerCombatHandlers(ctx: ClientContext, rt: CombatRuntime): v
   registry.on('worldReadInfo', Phase.Core, OWNER, () => {
     rt.projectiles.clear();
   });
+  // ---- render-env (doc 41 §19.3, task render-env): the SetStun table behind the stun icon of the overlay
+  registerStunHandlers(ctx);
 }

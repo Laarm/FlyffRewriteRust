@@ -29,11 +29,15 @@ impl Reply {
         self.body.get("error").and_then(Value::as_str).unwrap_or("")
     }
 
-    /// The `detail` text of a refusal, or the whole body.
+    /// The text of a refusal: `error.message` of the nested envelope `{"error": {"code", "message", "details"}}` of the
+    /// `ApiError` routes, else `detail` of the flat `{"error": "<token>", "detail"}` of the older routes, else the whole
+    /// body. The two shapes never collide: in the flat one `error` is a string.
     pub fn detail(&self) -> &str {
         self.body
-            .get("detail")
+            .get("error")
+            .and_then(|e| e.get("message"))
             .and_then(Value::as_str)
+            .or_else(|| self.body.get("detail").and_then(Value::as_str))
             .unwrap_or(self.text.as_str())
     }
 }

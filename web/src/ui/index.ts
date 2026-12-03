@@ -30,7 +30,6 @@ import { JobWindowsService } from './windows/jobs';
 import { MessengerWindowsService } from './windows/messenger';
 import { CoupleWindowsService } from './windows/couple';
 import { NavWindowsService } from './windows/nav';
-import { OptionsWindowsService } from './windows/options';
 import { NpcWindowsService } from './windows/npc';
 import { PartyWindowsService } from './windows/party';
 import { PetWindowsService } from './windows/pets';
@@ -47,6 +46,13 @@ import { SecretRoomWindowsService } from './windows/secretroom';
 import { RainbowWindowsService } from './windows/rainbow';
 // ---- mini-games (ui-minigames, M7)
 import { MiniGameWindowsService } from './windows/minigame';
+// ---- options (task ui-options, WP-UI-64/65)
+import { OptionWindowsService } from './windows/options';
+// ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+import { HelpWindowsService } from './windows/help';
+import { GmWindowsService } from './windows/gm';
+import { ModelViewService } from './windows/modelview';
+import { FontEditService } from './windows/fontedit';
 import { groupThousands } from './text/format';
 import { SiegeWindowsService } from './windows/siege';
 import { SkillWindowsService } from './windows/skills';
@@ -156,8 +162,6 @@ export type {
 } from './windows/skills/ports';
 export { NpcWindowsService } from './windows/npc';
 export { NavWindowsService, WorldMapLayer } from './windows/nav';
-export { OptionsWindowsService } from './windows/options';
-export type { OptionsWindowPorts, OptionsWindowView } from './windows/options';
 export type {
   CollectingActions,
   CollectingPorts,
@@ -268,6 +272,17 @@ export type * from './windows/rainbow/ports';
 // ---- mini-games (ui-minigames, M7)
 export { MiniGameWindowsService } from './windows/minigame';
 export type * from './windows/minigame/ports';
+// ---- options (task ui-options, WP-UI-64/65)
+export { OptionWindowsService } from './windows/options';
+export type * from './windows/options/ports';
+// ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+export { HelpWindowsService } from './windows/help';
+export type * from './windows/help/ports';
+export { GmWindowsService } from './windows/gm';
+export type * from './windows/gm/ports';
+export { ModelViewService } from './windows/modelview';
+export type * from './windows/modelview/ports';
+export { FontEditService } from './windows/fontedit';
 export { TradeWindowsService } from './windows/trade';
 export { VendorWindowsService } from './windows/vendor';
 export type {
@@ -454,6 +469,18 @@ export interface UiApi extends UiPort {
   // ---- mini-games (ui-minigames, M7)
   /** The NPC mini-game windows (WP-UI-63): Kawibawibo with its win window and confirm, the find-word, puzzle and dice games with the stake and result boxes; `openKawibawibo` ... `openDiceMessage`, `closeAll`. */
   readonly minigame: MiniGameWindowsService;
+  // ---- options (task ui-options, WP-UI-64/65)
+  /** The options window and its secondary windows (WP-UI-64, WP-UI-65): `setPorts`, `open( app )`, `openByName`, `points`; the applets `APP_OPTIONEX`, `APP_OPTION_SOUND`, `APP_OPTION_WINDOW`, `APP_OPTION_MYINFO` open through the registry. (`options` is the typed view of 45's options.) */
+  readonly optionWindows: OptionWindowsService;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+  /** The help family and the login notice (WP-UI-66): `setPorts`, `openInstant( key )` (the "?" title-bar button), `openHelp`, `openFaq`, `openTip`, `openNotice`, `state`, `points`; the four applets open through the registry. */
+  readonly help: HelpWindowsService;
+  /** The GM windows (WP-UI-67): the create-item and the indirect-talk window; `setPorts`, `openCreateItem()` / `openIndirectTalk()` (`null` below the `minAuth` of their command rows), `state`. */
+  readonly gm: GmWindowsService;
+  /** The try-on model viewer (WP-UI-67): `setPorts`, `showItem( itemId )` (the right double click of an item grid), `open()`, `window()`, `state()`; the applet `APP_MODEL_VIEW` opens through the registry. */
+  readonly modelView: ModelViewService;
+  /** The font editor and the menu that opens it (WP-UI-67): `setPorts`, `open( target )` (ONE editor), `showMenu`, `window()`, `state()`; the menu hook is `wm.fontEditMenu`. */
+  readonly fontEdit: FontEditService;
   /** The player-trade windows (WP-UI-26): the trade window, the request and the final confirmation; `setPorts`, `openRequest`, `openFinalConfirm`. */
   readonly trade: TradeWindowsService;
   /** The personal-shop windows (WP-UI-26, -37): the shop window, the price and purchase windows and the chat room; `setPorts`, `openSell`, `openBuy`, `toggleChat`. */
@@ -462,8 +489,6 @@ export interface UiApi extends UiPort {
   readonly readable: ReadableWindowsService;
   /** The navigator, the TELE16 teleporter, the inspection window, the collecting panel and the world-map overlay (WP-UI-36). */
   readonly nav: NavWindowsService;
-  /** The options window APP_OPTIONEX (start menu "Option"): `setPorts` from 45 `features/options`. */
-  readonly optionsWindow: OptionsWindowsService;
   /** The character core windows (WP-UI-21): inventory, status, character, motion, the stat confirm; `setPorts`, `statConfirm`. */
   readonly char: CharService;
   /** The NPC dialog and shop windows (WP-UI-24): dialog, shop, buy / sell confirmations, quick sell, the mover menu popup. */
@@ -536,6 +561,8 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     layout: () => wm.layoutRect,
     viewport: () => wm.viewport,
     frames: () => wm.order(),
+    // ---- options (task ui-options, WP-CLIENT-35): a record that arrives from the server leaves a frame under the pointer alone
+    dragging: () => wm.pointerPressed,
     log,
   });
   wm.rectStore = regInfo;
@@ -616,10 +643,6 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     tooltip,
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
   });
-  const optionsWindow = new OptionsWindowsService({
-    wm,
-    getText: (tid) => host.bundles.texts?.text(tid) ?? '',
-  });
   const nav = new NavWindowsService({
     wm,
     tooltip,
@@ -692,6 +715,16 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     getText: (tid) => host.bundles.texts?.text(tid) ?? '',
     commas: (n) => groupThousands(String(Math.trunc(n))),
   });
+  // ---- options (task ui-options, WP-UI-64/65)
+  const optionWindows = new OptionWindowsService({
+    wm,
+    getText: (tid) => host.bundles.texts?.text(tid) ?? '',
+  });
+  // ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+  const help = new HelpWindowsService({ wm });
+  const gm = new GmWindowsService({ wm });
+  const modelView = new ModelViewService({ wm });
+  const fontEdit = new FontEditService({ wm });
   const couple = new CoupleWindowsService({
     wm,
     tooltip,
@@ -772,8 +805,14 @@ export function createUi(host: UiHost, options: CreateUiOptions = {}): UiApi {
     rainbow,
     // ---- mini-games (ui-minigames, M7)
     minigame,
+    // ---- options (task ui-options, WP-UI-64/65)
+    optionWindows,
+    // ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+    help,
+    gm,
+    modelView,
+    fontEdit,
     nav,
-    optionsWindow,
     trade,
     vendor,
     readable,

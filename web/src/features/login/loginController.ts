@@ -5,6 +5,7 @@
 // account name (the only thing stored: no password, no hash, PL-129) and the notices of the login screen.
 
 import { createAuthActions, type AuthActions, type LoginOutcome } from '../../app/authActions';
+import { fetchServerStatus } from '../../auth/api';
 import { APP_CLOSE_EXISTING_CONNECTION, APP_LOGIN, APP_MESSAGEBOX } from '../../gen/defs/resdata';
 import {
   TID_DIAG_0005,
@@ -18,6 +19,7 @@ import {
 } from '../../gen/defs/text';
 import { safeStorage } from '../../platform/storage';
 import type { UiNotice } from '../../stores/screen';
+import type { ServerStatus } from '../../stores/session';
 import {
   constantView,
   type RegisterActions,
@@ -63,6 +65,8 @@ export interface LoginControllerDeps {
   readonly auth?: AuthActions;
   /** Test seam: timers for the 429 lock. */
   readonly setTimeout?: (fn: () => void, ms: number) => unknown;
+  /** Test seam: the server status re-read (default `fetchServerStatus()`, `GET /api/bootstrap`). */
+  readonly fetchStatus?: () => Promise<ServerStatus | null>;
 }
 
 const readRemembered = (): string => safeStorage.local.get(REMEMBER_ACCOUNT_KEY) ?? '';
@@ -80,11 +84,29 @@ export function createLoginController(
   const ctx = fc.app;
   const auth = deps.auth ?? createAuthActions(ctx);
   const schedule = deps.setTimeout ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const fetchStatus = deps.fetchStatus ?? (() => fetchServerStatus());
   const local = localState({ busy: false, locked: false, version: 0 });
   const session = ctx.stores.sessionStore;
   let box: ConnectingBox | null = null;
 
   const text = (tid: number): string => fc.texts.text(tid);
+
+  /**
+   * Re-reads `status` of `/api/bootstrap` and stores it (WP-AUTH-18): the line under the fields (`TID_DIAG_0053`)
+   * appears at the first refusal during maintenance and disappears when the operator turns the mode off, without a
+   * page reload. Fire-and-forget (never awaited by the flow); `null` (any error, an unknown value) leaves the stored
+   * status alone. `setState` replaces the `server` object, as `app/boot.ts` does.
+   */
+  const refreshStatus = (): void => {
+    void fetchStatus()
+      .then((status) => {
+        if (status === null) return;
+        const st = session.getState();
+        if (st.server.status === status) return;
+        session.setState({ server: { ...st.server, status } });
+      })
+      .catch(() => undefined);
+  };
 
   const statusText = (): string => {
     const s = session.getState().server.status;
@@ -167,6 +189,7 @@ export function createLoginController(
         promptTakeover(account, password, remember);
         return;
       case 'failed': {
+        refreshStatus();
         // the state machine moved to `Login{notice}`; the screen controller shows the box. A throttle (429) also
         // disables OK for `retry_after_ms` (45 §3.2 step 6).
         const retry = outcome.failure?.retryAfterMs;
@@ -235,6 +258,7 @@ export function createLoginController(
     try {
       const outcome = await auth.register(account, password, email === '' ? undefined : email);
       if (outcome.kind === 'failed') {
+        refreshStatus();
         const msg = outcome.notice.text ?? text(outcome.notice.tid);
         ui?.msgbox.open(msg);
         return;
@@ -278,6 +302,7 @@ export function createLoginController(
       const ui = fc.ui;
       if (!ui) return;
       ui.wm.open(APP_LOGIN, () => new WndLogin(model, actions));
+      refreshStatus();
     },
     hide() {
       closeApp(APP_CLOSE_EXISTING_CONNECTION);

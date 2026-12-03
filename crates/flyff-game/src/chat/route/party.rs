@@ -7,13 +7,14 @@ use crate::chat::{actor, send_to};
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::outbox::Audience;
 use crate::social::party::wire::ERROR_NOPARTY;
-use flyff_common::ObjId;
+use flyff_common::{CharacterId, ObjId};
 use flyff_proto::pb;
 
 /// `route::party(g, speaker, text)` (21 §10.4): a speaker that is a member of its party sends `PartyChat{obj_id:
 /// speaker, name, text}` to every online member, itself included, in any world (`Audience::Party`); a speaker
 /// without a party gets `ErrorParty{202}`. The text is already cleaned by `channel_text`; `DONTALK_MODE` does not
-/// block party chat. The snoop copies of 23 §6.12 go after each delivery.
+/// block party chat. Then `snoop_copy(Party)` once per member the line reached (23 §6.12; a member who ignores the
+/// speaker or has no socket received nothing and gets no copy).
 pub fn party(svc: &mut Services, ctx: &mut GameCtx<'_>, speaker: PlayerRef, text: &str) {
     let Some(a) = actor(ctx, speaker) else {
         return;
@@ -43,19 +44,18 @@ pub fn party(svc: &mut Services, ctx: &mut GameCtx<'_>, speaker: PlayerRef, text
         msg,
         |_, listener, worlds| delivers(svc, worlds, listener, speaker_obj, ChatChannel::Party),
     );
-    let listeners: Vec<_> = svc
+    // the members the line reached: online with a session (the audience resolver skips a lingering avatar) and past the
+    // delivery filter (ignorers get nothing, so they get no copy), in party order
+    let reached: Vec<CharacterId> = svc
         .social
-        .party
-        .get(pid)
-        .map(|p| {
-            p.members
-                .iter()
-                .filter(|m| m.is_online())
-                .map(|m| m.id)
-                .collect()
-        })
-        .unwrap_or_default();
-    for l in listeners {
+        .party_members_online(pid)
+        .into_iter()
+        .filter(|o| ctx.session_of(PlayerRef(*o)).is_some())
+        .filter(|o| delivers(svc, ctx.worlds, *o, speaker_obj, ChatChannel::Party))
+        .filter_map(|o| ctx.player(PlayerRef(o)))
+        .filter_map(|m| m.player().map(|p| p.ident.character_id))
+        .collect();
+    for l in reached {
         snoop_copy(svc, ctx, SnoopKind::Party, speaker, l, text);
     }
     // the admin console's chat tap (25 §4.9): one line per message, not per listener

@@ -117,6 +117,7 @@ pub(crate) async fn writer_task<S>(
     rx: flume::Receiver<Bytes>,
     ctrl: flume::Receiver<Control>,
     shared: Arc<SinkShared>,
+    gw: Arc<GatewayShared>,
 ) where
     S: Sink<WsOut> + Unpin,
     S::Error: Display,
@@ -142,6 +143,8 @@ pub(crate) async fn writer_task<S>(
             f = rx.recv_async() => match f {
                 Ok(frame) => {
                     let len = frame.len();
+                    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18): counted when taken, before the write
+                    shared.count_out(&frame, &gw.stats);
                     let ok = write(&mut out, WsOut::Binary(frame), &shared, true).await;
                     shared.frame_written(len);
                     if !ok {
@@ -167,6 +170,7 @@ pub(crate) async fn writer_task<S>(
     if closing.drain {
         while let Ok(frame) = rx.try_recv() {
             let len = frame.len();
+            shared.count_out(&frame, &gw.stats);
             let ok = write(&mut out, WsOut::Binary(frame), &shared, false).await;
             shared.frame_written(len);
             if !ok {
@@ -242,7 +246,13 @@ pub(crate) async fn run_session<I, S>(
         usize::try_from(cfg.outbound_queue_bytes).unwrap_or(usize::MAX),
     );
     let (ctrl_tx, ctrl_rx) = flume::unbounded();
-    let writer = tokio::spawn(writer_task(outbound, rx, ctrl_rx, Arc::clone(&shared)));
+    let writer = tokio::spawn(writer_task(
+        outbound,
+        rx,
+        ctrl_rx,
+        Arc::clone(&shared),
+        Arc::clone(&gw),
+    ));
     gw.telemetry.sessions.fetch_add(1, Ordering::Relaxed);
     gw.stats.sessions_opened.fetch_add(1, Ordering::Relaxed);
     let _gauge = GaugeGuard(Arc::clone(&gw.telemetry));
@@ -348,7 +358,7 @@ where
                 item = self.inbound.next() => match item {
                     None | Some(Ok(WsIn::Close)) => return End::Peer,
                     Some(Err(WsInError::TooBig)) => {
-                        self.gw.stats.record_dropped(DropReason::Size);
+                        self.count_drop(DropReason::Size);
                         self.close_transport(transport::TOO_BIG);
                         self.local_cause.get_or_insert(LostCause::ProtocolError);
                         return End::Local;
@@ -484,6 +494,13 @@ where
 
     // ---- inbound frames --------------------------------------------------------------------------------------
 
+    /// Counts a dropped message in the process counters and in this socket's packet counters (F-016), so that
+    /// the per-session `dropped` figures add up to the totals (WP-OPS-18).
+    fn count_drop(&self, why: DropReason) {
+        self.gw.stats.record_dropped(why);
+        self.shared.net.record_dropped(why);
+    }
+
     async fn on_frame(&mut self, frame: WsIn) {
         let verdict = match frame {
             WsIn::Binary(data) => {
@@ -492,6 +509,7 @@ where
                 let v = self.pipeline.binary(now, &data);
                 if let Verdict::Message(m) = &v {
                     self.gw.stats.record_msg(m.case(), len);
+                    self.shared.net.record_in(m.case(), len);
                     self.gw
                         .telemetry
                         .inbound_msgs
@@ -509,9 +527,9 @@ where
         };
         match verdict {
             Verdict::Message(msg) => self.on_message(*msg).await,
-            Verdict::Dropped(why) => self.gw.stats.record_dropped(why),
+            Verdict::Dropped(why) => self.count_drop(why),
             Verdict::Kick { reason, why } => {
-                self.gw.stats.record_dropped(why);
+                self.count_drop(why);
                 let cause = match reason {
                     KickReason::RateLimit => LostCause::RateLimited,
                     _ => LostCause::ProtocolError,
@@ -519,7 +537,7 @@ where
                 self.kick(reason, cause);
             }
             Verdict::TooBig => {
-                self.gw.stats.record_dropped(DropReason::Size);
+                self.count_drop(DropReason::Size);
                 self.client_warn("message above the size cap");
                 self.close_transport(transport::TOO_BIG);
                 self.local_cause.get_or_insert(LostCause::ProtocolError);
@@ -564,9 +582,9 @@ where
                     self.answer_server_time(req).await;
                 }
             }
-            Route::Drop => self.gw.stats.record_dropped(DropReason::State),
+            Route::Drop => self.count_drop(DropReason::State),
             Route::Kick => {
-                self.gw.stats.record_dropped(DropReason::State);
+                self.count_drop(DropReason::State);
                 self.kick(KickReason::InvalidState, LostCause::ProtocolError);
             }
         }

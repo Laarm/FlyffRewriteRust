@@ -634,7 +634,7 @@ pub async fn sample_once(ops: &super::ops::AdminOps, prev: &mut Prev, now_s: i64
             .history
             .peak_in_world(started_unix.max(now_s - 86_400)),
         logins_last_hour: shared.dash.history.logins_since(now_s - 3600),
-        maintenance: ops.core.settings().auth.maintenance,
+        maintenance: ops.core.maintenance(),
     });
     let audit = ops.audit.stats();
     let changes = shared.dash.alerts.evaluate(&super::alerts::Inputs {
@@ -673,7 +673,7 @@ pub fn spawn(rt: &tokio::runtime::Handle, ops: std::sync::Arc<super::ops::AdminO
         ops.admin.ws.set_status_extras(std::sync::Arc::new(move || {
             (
                 dash_ops.admin.dash.alerts.count(),
-                dash_ops.core.settings().auth.maintenance,
+                dash_ops.core.maintenance(),
             )
         }));
     }

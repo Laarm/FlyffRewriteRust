@@ -6,7 +6,7 @@
 //! the DB (the route reads them). Like every query these take `&Game`: nothing here changes, wakes or schedules
 //! anything (ADM-D4).
 
-use super::AdminQueryResult;
+use super::{AdminQueryResult, content};
 use crate::admin::watch::{
     ContainerKind, ContainerRef, ContainerSnapshot, Region, capacity_of, region_items,
 };
@@ -61,6 +61,8 @@ pub struct GuildRow {
     pub war: Option<(GuildWarId, GuildId)>,
     /// Creation time (unix seconds).
     pub created_at: i64,
+    /// What the list column "house" shows; `None` for a guild without a house (WP-ADMIN-31).
+    pub house: Option<content::housing::GuildHouseBrief>,
 }
 
 /// The war record of a guild.
@@ -145,6 +147,8 @@ pub struct GuildDetail {
     pub bank: ContainerSnapshot,
     /// The log tail counts per kind.
     pub log_tail: LogTailCounts,
+    /// The guild house, when the guild has one: what the drawer's House tab shows (WP-ADMIN-31).
+    pub house: Option<content::housing::GuildHouseRow>,
 }
 
 /// Why a guild name is not usable: a code of the console and its English text.
@@ -203,6 +207,7 @@ fn row_of(game: &Game, g: &Guild) -> GuildRow {
         pxp: g.pxp,
         war: g.war.zip(g.enemy),
         created_at: g.created_at.0,
+        house: content::housing::brief_of(game, g.id),
     }
 }
 
@@ -330,6 +335,7 @@ pub(super) fn guild_detail(game: &Game, guild: GuildId) -> AdminQueryResult {
             penya_in: count(g.log_tail.penya_in.len()),
             penya_out: count(g.log_tail.penya_out.len()),
         },
+        house: content::housing::house_of(game, guild),
     }))
 }
 

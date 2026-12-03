@@ -140,7 +140,7 @@ export function registerQuiz(fc: FeatureContext): QuizFeature {
     for (const e of effects) {
       switch (e.kind) {
         case 'caption':
-          hudOf(ctx).caption(e.text, e.small, ctx.now());
+          hudOf(ctx).caption(e.text, e.small, ctx.now(), e.color);
           break;
         case 'clearCaptions':
           hudOf(ctx).clearCaptions();

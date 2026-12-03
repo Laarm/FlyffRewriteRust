@@ -23,7 +23,9 @@ import { INPUT_BUTTONS, INPUT_SLOT } from '../gen/sim/wire';
 import { hotkeyAllowed } from '../ui/wm/keyContract';
 import type { AutoRun } from './autorun';
 import { escChain } from './escChain';
-import { appletHotkeyActive, APPLET_HOTKEYS, KeyAction, codesOf, modifierGateOpen } from './keymap';
+import { appletHotkeyActive, KeyAction, modifierGateOpen } from './keymap';
+// ---- options (task ui-options, WP-INPUT-18): the effective keymap
+import type { Keymap } from './keymapModel';
 import type { KeyState, Modifiers } from './keys';
 import { LR_JUMP_MS, type WorldMouse } from './pointer';
 import { CreateMonsterPlacement } from './placement';
@@ -96,6 +98,8 @@ export interface InputCore {
   pickGround?(): GroundPick | null | undefined;
   /** The system line of a client text id (`TID_GAME_BLOCKTARGETING`, ...). */
   notify(tid: number): void;
+  /** The effective keymap (`flyff.keymap.v1` over the compiled defaults): every key of the tick, the flight and the camera is looked up here. */
+  keymap(): Keymap;
 }
 
 /** What `groundControl` decided for the sim record of this tick. */
@@ -210,10 +214,11 @@ export class WorldTick {
         });
       }
     }
-    for (const k of codesOf(KeyAction.ItemPage)) {
-      if (!c.keys.consume(k)) continue;
-      const n = Number(k.slice('Digit'.length)) - 1;
-      if (hotkeyAllowed(k, r) && n >= 0 && n < 8) c.deps.taskbar.setItemPage(n);
+    for (const b of c.keymap().bindings()) {
+      if (b.action !== KeyAction.ItemPage || b.index === undefined) continue;
+      if (!c.keys.consume(b.code)) continue;
+      if (hotkeyAllowed(b.code, r) && b.index >= 0 && b.index < 8)
+        c.deps.taskbar.setItemPage(b.index);
     }
   }
 
@@ -225,15 +230,16 @@ export class WorldTick {
     if (w.isLogoutPending()) return;
     const r = this.restrictions();
     // Enter: open or focus the chat (`WndTaskBar.cpp:2378`)
-    for (const k of ['Enter', 'NumpadEnter']) {
+    for (const k of c.keymap().codes(KeyAction.Chat)) {
       if (c.keys.consume(k) && hotkeyAllowed(k, r)) c.deps.chat.focusInput();
     }
     // applet hotkeys; the modifier gate was applied at the key-down, the feature gate is read now
     const features = c.deps.features();
-    for (const h of APPLET_HOTKEYS) {
+    const replyCodes = c.keymap().codes(KeyAction.WhisperReply);
+    for (const h of c.keymap().appletHotkeys()) {
       if (!c.keys.isPending(h.code)) continue;
       if (!appletHotkeyActive(h, features)) continue;
-      if (h.code === 'KeyR' && c.deps.chat.isOpen()) continue; // the whisper reply owns R (PL-141): see `groundControl`
+      if (replyCodes.includes(h.code) && c.deps.chat.isOpen()) continue; // the whisper reply owns R (PL-141): see `groundControl`
       c.keys.consume(h.code);
       if (hotkeyAllowed(h.code, r)) w.objectExecutorApplet(h.app);
     }
@@ -401,15 +407,17 @@ export class WorldTick {
     }
     const k = c.keys;
     // 1. whisper reply (R, `WndWorldControlPlayer.cpp:121-135`)
-    if (k.isPending('KeyR') && d.chat.whisperReply()) k.consume('KeyR');
+    const replyCodes = c.keymap().codes(KeyAction.WhisperReply);
+    if (k.anyPending(replyCodes) && d.chat.whisperReply()) k.consumeAny(replyCodes);
     // 2. chat focus clearing: typing in the chat WINDOW never moves the character (the original cleared W/A/S/D)
     const typing = d.chat.isFocused();
-    const held = (code: string): boolean => !typing && k.isDown(code);
-    let up = held('KeyW');
-    const down = held('KeyS');
-    const left = held('KeyA');
-    const right = held('KeyD');
-    const space = k.isDown('Space');
+    const km = c.keymap();
+    const held = (action: KeyAction): boolean => !typing && k.anyDown(km.codes(action));
+    let up = held(KeyAction.Forward);
+    const down = held(KeyAction.Backward);
+    const left = held(KeyAction.TurnLeft);
+    const right = held(KeyAction.TurnRight);
+    const space = k.anyDown(km.codes(KeyAction.Jump));
     // 3. __BS_ADJUST_SYNC: the keyboard overrides a held mouse button
     if (up || down) c.mouse.L.down = false;
     // 4. auto-run
@@ -522,21 +530,22 @@ export class WorldTick {
     c.skill.onKeyUp();
     // ---- housing / guild house (ui-house-quiz): PageUp / PageDown turn the furniture by 45 degrees while it is placed (`Neuz.cpp:1426-1447`)
     if (this.deploy.pageKey(code)) return;
-    if (code === 'KeyC' && modifierGateOpen(mods)) {
+    const km = c.keymap();
+    if (km.codes(KeyAction.ActionSlot).includes(code) && modifierGateOpen(mods)) {
       // the action slot key (Plan/43 §7.12): the queue starts on the next tick
       c.skill.onActionSlotKey();
       return;
     }
-    if (code === 'KeyF' && c.keys.ctrlPushed && mods.ctrl) {
+    if (km.codes(KeyAction.ToggleFps).includes(code) && c.keys.ctrlPushed && mods.ctrl) {
       c.deps.hooks?.toggleFps?.();
       return;
     }
-    if (code === 'NumpadMultiply') {
+    if (km.codes(KeyAction.HideWindows).includes(code)) {
       if (c.deps.windows.allHidden) c.deps.windows.restoreWindows();
       else c.deps.windows.clearAllWindows();
       return;
     }
-    if (code === 'ScrollLock') {
+    if (km.codes(KeyAction.Telescope).includes(code)) {
       c.camera.requestTelescope();
       return;
     }
@@ -545,7 +554,7 @@ export class WorldTick {
       if (map?.shown() === true) map.hide();
       return;
     }
-    if (code === 'Tab') {
+    if (km.codes(KeyAction.TargetCycle).includes(code)) {
       // `CWndWorld::OnKeyUp( VK_TAB )`: the guild-war Tab (WP-INPUT-16), independent of the flight (which cycles its own targets on the key-down)
       c.gwTab.press(this.gwTabEnv());
       return;
@@ -617,7 +626,7 @@ export class WorldTick {
         c.commands.onDestCleared();
       }
       // X rising edge (`s_bWalk2`): evaluated only in the ticks that run the control, like the original
-      const x = k.isHeld('KeyX');
+      const x = k.anyHeld(c.keymap().codes(KeyAction.WalkToggle));
       if (x && !this.walkLatch) b |= INPUT_BUTTONS.WALK_TOGGLE;
       this.walkLatch = x;
       if (m.L.down) b |= INPUT_BUTTONS.LMB_DOWN;

@@ -202,7 +202,7 @@ impl LobbyCore {
             },
         );
         // 9: maintenance (12 §5.8)
-        if s.auth.maintenance
+        if self.maintenance()
             && !authority.at_least(Authority::GAMEMASTER)
             && !s.maintenance_allow.contains(req.ip)
         {

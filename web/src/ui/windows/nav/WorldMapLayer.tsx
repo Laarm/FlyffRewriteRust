@@ -1,14 +1,15 @@
 // The pixels of the world-map overlay (`CWorldMap::RenderWorldMap`, ref/99 §4.5, Plan/45 §7.7): a full-viewport layer UNDER the windows
 // (the original draws it in the world window, the other windows stay above it). The background `0xff3B3D2F`, or black beside a letter-boxed
 // 4:3 box; the map texture over the box; the nine continent buttons; the teleporter icons (16 x 16, 20 x 20 under the pointer); the arrows
-// of the own character and of the party with their names. The layer takes no pointer events: the click arrives through the input hook
-// (`InputHooks.worldMap.click`), the canvas below it receives the event.
+// of the own character and of the party with their names; after the buttons the monster icons of the monster information (alpha 150, 255 under
+// the pointer) and the rainbow-race markers (`RenderWorldMap`, `WorldMap.cpp:851-909`; WP-CFEAT-48). The layer takes no pointer events: the click
+// arrives through the input hook (`InputHooks.worldMap.click`), the canvas below it receives the event; the monster tooltip is the shared `TooltipLayer`.
 
 import { useCallback, useSyncExternalStore } from 'react';
 import { useSprite } from '../../controls/useSprite';
 import { FONT, fontStyle } from '../../text/fonts';
 import type { WndEnv } from '../../wnd/env';
-import type { ViewSource, WorldMapView } from './ports';
+import type { ViewSource, WorldMapSprite, WorldMapView } from './ports';
 
 const BG = '#3b3d2f';
 /** The destination sprite: 16 x 16, `RenderScal( 0.6 )`; the alpha runs 0 -> 255 -> 0 at 800 per second (one cycle = 2 * 255 / 800 s). */
@@ -17,6 +18,8 @@ const DESTINATION_SCALE = 0.6;
 const DESTINATION_PERIOD_MS = Math.round((2 * 255 * 1000) / 800);
 const DESTINATION_KEYFRAMES =
   '@keyframes wm-destination { 0% { opacity: 0 } 50% { opacity: 1 } 100% { opacity: 0 } }';
+/** A monster icon that is not under the pointer is drawn at alpha 150 (`RenderScal( ..., 150, rate, rate )`), the hot one at 255. */
+const MONSTER_DIM_OPACITY = 150 / 255;
 
 function Image({
   env,
@@ -50,23 +53,28 @@ function Image({
   );
 }
 
-function ButtonStrip({
+/**
+ * One cut of an atlas drawn into `rect` (the sprite scaled by `rect / cut`): a continent button, a monster icon, a rainbow marker. The element is rendered
+ * without a picture when the cut is `null` (a missing atlas or sprite): it still takes its place.
+ */
+function Cut({
   env,
-  path,
-  cut,
+  testId,
+  sprite,
   rect,
-  index,
+  data,
+  opacity,
 }: {
   env: WndEnv;
-  path: string;
-  cut: { x: number; y: number; w: number; h: number };
+  testId: string;
+  sprite: WorldMapSprite | null;
   rect: { l: number; t: number; r: number; b: number };
-  index: number;
+  data: Record<string, string | number>;
+  opacity?: number;
 }) {
-  const sprite = useSprite(env, path);
+  const state = useSprite(env, sprite?.path ?? null);
   const w = rect.r - rect.l;
   const h = rect.b - rect.t;
-  const k = cut.w > 0 ? w / cut.w : 1;
   const style: React.CSSProperties = {
     position: 'absolute',
     left: rect.l,
@@ -75,12 +83,14 @@ function ButtonStrip({
     height: h,
     backgroundRepeat: 'no-repeat',
   };
-  if (typeof sprite === 'object') {
-    style.backgroundImage = `url("${sprite.url}")`;
-    style.backgroundSize = `${String(sprite.width * k)}px ${String(sprite.height * k)}px`;
-    style.backgroundPosition = `${String(-cut.x * k)}px ${String(-cut.y * k)}px`;
+  if (opacity !== undefined) style.opacity = opacity;
+  if (sprite && typeof state === 'object') {
+    const k = sprite.w > 0 ? w / sprite.w : 1;
+    style.backgroundImage = `url("${state.url}")`;
+    style.backgroundSize = `${String(state.width * k)}px ${String(state.height * k)}px`;
+    style.backgroundPosition = `${String(-sprite.x * k)}px ${String(-sprite.y * k)}px`;
   }
-  return <div data-testid="worldmap-button" data-index={index} style={style} />;
+  return <div data-testid={testId} {...data} style={style} />;
 }
 
 export function WorldMapLayer({ view, env }: { view: ViewSource<WorldMapView>; env: WndEnv }) {
@@ -167,16 +177,38 @@ export function WorldMapLayer({ view, env }: { view: ViewSource<WorldMapView>; e
       ))}
       {v.buttons.map((b, i) =>
         b.sprite ? (
-          <ButtonStrip
+          <Cut
             key={`button:${String(i)}`}
             env={env}
-            path={b.sprite.path}
-            cut={b.sprite}
+            testId="worldmap-button"
+            sprite={b.sprite}
             rect={b.rect}
-            index={i}
+            data={{ 'data-index': i }}
           />
         ) : null,
       )}
+      {v.monsters?.map((m) => (
+        <Cut
+          key={`monster:${String(m.index)}`}
+          env={env}
+          testId="worldmap-monster"
+          sprite={m.sprite}
+          rect={m.rect}
+          data={{ 'data-index': m.index, 'data-hot': m.hot ? '1' : '0' }}
+          opacity={m.hot ? 1 : MONSTER_DIM_OPACITY}
+        />
+      ))}
+      {v.rainbow?.map((m) => (
+        <Cut
+          key={`rainbow:${String(m.frame)}`}
+          env={env}
+          testId="worldmap-rainbow"
+          sprite={m.sprite}
+          rect={m.rect}
+          data={{ 'data-frame': m.frame }}
+          opacity={1}
+        />
+      ))}
     </div>
   );
 }

@@ -46,6 +46,7 @@ import {
   NOUSE_TEXTURE,
 } from './names';
 import { BANK_SLOTS, type BankActions, type BankView, type ViewSource } from './ports';
+import { modelViewTrigger } from '../modelview/trigger';
 
 export interface BankDeps {
   readonly view: ViewSource<BankView>;
@@ -215,6 +216,11 @@ export class WndBank extends WndNeuz {
 
   #delegateOf(i: number): ItemGridDelegate {
     return {
+      // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): a right double click shows the item in the model viewer
+      rightDblClick: modelViewTrigger(
+        this.env,
+        (slot) => this.#view?.compartments[i]?.items[slot]?.itemId,
+      ),
       shortcutOf: (slot) => {
         const item = this.#view?.compartments[i]?.items[slot] ?? null;
         if (!item) return null;

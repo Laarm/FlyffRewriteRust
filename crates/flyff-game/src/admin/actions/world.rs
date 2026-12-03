@@ -2,8 +2,8 @@
 //!
 //! * `TeleportCharacter`, `SpawnMonsters`, `RespawnRegion`, `DropItem`: **WP-ADMIN-12** (the move is `Worlds::replace`
 //!   as `/te` does it, the spawn is `/cn`'s builder, the respawner is 15 §15, the ground item is 19 §6);
-//! * `SetWeather`: **WP-ADMIN-30**, phase-gated on WP-GM-30 (the weather service): until that work package fills
-//!   the body, the command answers `not_implemented` naming WP-GM-30 and the console shows "needs WP-GM-30";
+//! * `SetWeather`: **WP-ADMIN-30**, body by **WP-GM-30** (the weather service of WP-EVENT-22): the switch of `/sr` and
+//!   `/frain` for the console; the weather is ONE server-wide state, so the world id is only echoed by the route;
 //! * `SetSpawnScale`: **WP-ADMIN-31** (MAY).
 //!
 //! Every body validates before it changes anything (see [`super::common`]). A teleport answers one
@@ -16,6 +16,7 @@ use crate::admin::types::AdminErrorCode;
 use crate::ai::spawn::{MonsterSpawn, build};
 use crate::chat::ingress::audit as chat_audit;
 use crate::ctx::{GameCtx, Services};
+use crate::event::weather;
 use crate::gm::cmd::spawn::{MAX_SPAWN, spawnable};
 use crate::input::{AdminActor, AdminOutput};
 use crate::item::GroundItemMeta;
@@ -119,9 +120,10 @@ pub const WEATHER_RAIN: u8 = 1;
 /// `SetWeather.kind`: snow (an accepted no-op in the shipped build, 23 rows 39-40).
 pub const WEATHER_SNOW: u8 = 2;
 
-/// `true` once the weather service exists and `set_weather` has a body (WP-GM-30 flips it together with the body).
-/// The console shows the weather controls only then (`EventInfo.weather.control`, `PUT /admin/api/weather/{world}`).
-pub const WEATHER_CONTROL: bool = false;
+/// `true`: the weather service exists and `set_weather` has a body (WP-GM-30 flipped it together with the body).
+/// It is reported as `EventInfo.weather.control` and unlocks the controls of the console and
+/// `PUT /admin/api/weather/{world}`.
+pub const WEATHER_CONTROL: bool = true;
 
 /// Set the weather of a world (`SetWeather`, WP-ADMIN-30).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -574,17 +576,41 @@ pub(super) fn drop_item(
     AdminOutput::Spawned { ids: vec![id] }
 }
 
-/// `SetWeather`: phase-gated on WP-GM-30. The effect state and its broadcast exist (`world::environment`, 15 §17.2)
-/// but the authority and the 60 s roll of the weather service (22 §17.5, WP-EVENT-22) do not, so a toggle from here
-/// would be undone or ignored by the next roll; the body stays a `not_implemented` that names WP-GM-30, and the
-/// route (`PUT /admin/api/weather/{world}`) maps it to `501 needs_feature`.
+/// `SetWeather` (WP-GM-30, 22 §17.5): the console's `/sr` and `/frain`. The weather is ONE server-wide state
+/// (`Worlds.environment`, the Core's `CEnvironment`), so `cmd.world` is not checked against the loaded worlds: the
+/// route refuses 0 and `u32::MAX`, and an unloaded id changes nothing else (the field is only echoed back).
+///
+/// * [`WEATHER_CLEAR`]: `weather::stop_rain`: the effect and the authority off and `Environment{effect: false}` to
+///   every in-world session in this tick; answers `Done{affected: 1}`;
+/// * [`WEATHER_RAIN`]: `weather::fall_rain`: the effect and the authority on at once (`EventInfo.weather.effect`
+///   shows it on the next poll), the clients are told by the next weather minute, at most 60 s later;
+///   `Done{affected: 1}`;
+/// * [`WEATHER_SNOW`]: accepted and ignored like `/fs` (no snow in this build); `Done{affected: 0}`;
+/// * any other kind: `Invalid` and nothing changes.
+///
+/// The audit (`admin.config{key: "weather"}`, `requested` then `done`) is written by the route of `flyff-server`;
+/// this body writes no `gm.command` record.
 pub(super) fn set_weather(
-    _svc: &mut Services,
-    _ctx: &mut GameCtx<'_>,
+    svc: &mut Services,
+    ctx: &mut GameCtx<'_>,
     _actor: AdminActor,
-    _cmd: SetWeather,
+    cmd: SetWeather,
 ) -> AdminOutput {
-    not_implemented("set weather", "WP-GM-30")
+    match cmd.kind {
+        WEATHER_CLEAR => {
+            weather::stop_rain(svc, ctx);
+            AdminOutput::Done { affected: 1 }
+        }
+        WEATHER_RAIN => {
+            weather::fall_rain(svc, ctx);
+            AdminOutput::Done { affected: 1 }
+        }
+        WEATHER_SNOW => AdminOutput::Done { affected: 0 },
+        other => failed(
+            AdminErrorCode::Invalid,
+            format!("unknown weather kind {other}"),
+        ),
+    }
 }
 
 /// `SetSpawnScale` (stub).

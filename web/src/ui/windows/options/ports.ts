@@ -1,121 +1,81 @@
-// The ports of the options window (`CWndTotalOption`, APP_OPTIONEX): what the window reads and writes. The UI never imports the options
-// store of 45; `features/options` installs these ports with `ui.options.setPorts(...)`.
+// The ports of the option windows (task ui-options, WP-UI-64, WP-UI-65): plain rows that `features/options/optionsModule` projects from
+// the options registry. The windows never import `features/`; a row or a bind may be absent and the windows cope (null ports = every
+// row missing).
+//
+//   value   check: the checked state; choice: the index of the selected choice (-1 when none); slider: the step (0..steps);
+//           text: the string; button: null
+//   set     check: boolean; choice: the index of the clicked choice; slider: the step; button: `true`
 
-/** The values the two tabs show (`g_Option` and the mode bits of the own mover). */
-export interface OptionsWindowView {
-  // ---- Video / Audio (APP_OPTEX_AV12) ----
-  /** `m_nObjectDetail`, `m_nObjectDistant`, `m_nViewArea`, `m_nShadow`: 0 high, 1 middle, 2 low. */
-  readonly objectDetail: number;
-  readonly objectDistant: number;
-  readonly terrainView: number;
-  readonly shadow: number;
-  readonly damageRender: boolean;
-  readonly nameSelf: boolean;
-  readonly nameOthers: boolean;
-  readonly nameMonsters: boolean;
-  readonly zoomLimit: boolean;
-  readonly viewMask: boolean;
-  readonly cameraLock: boolean;
-  readonly weatherEffect: boolean;
-  /** `m_OffPets` / `m_OffTarget` (`__HIDE_PETS`). */
-  readonly hidePets: boolean;
-  readonly offTarget: boolean;
-  /** `ignoreNpcDialogue` (`__IGNORE_NPC_DIALOGUE`). */
-  readonly ignoreNpcDialogue: boolean;
-  /** The page shows the whole screen (the browser's Fullscreen API stands in for `m_bStartFullScreen`). */
-  readonly fullscreen: boolean;
-  /** The sliders: `m_nSfxLevel` 0..5 ("item effect"), `m_bSFXRenderOff` ("BG effect", off = the other players' skill effects). */
-  readonly sfxLevel: number;
-  readonly sfxRenderOff: boolean;
-  /** `m_fGamma`, `m_nOverBright`, `m_fContrast` (the colour ramp). */
-  readonly gamma: number;
-  readonly bright: number;
-  readonly contrast: number;
-  // ---- Game (APP_OPTEX_GAME12) ----
-  readonly trade: boolean;
-  readonly whisper: boolean;
-  readonly party: boolean;
-  /** `m_bMessenger` (friend invites) and `m_bMessengerJoin` (the friend-login message). */
-  readonly messenger: boolean;
-  readonly friendLogin: boolean;
-  readonly instantHelp: boolean;
-  /** `*m_pGuide == 0` (the guide is shown). */
-  readonly guide: boolean;
-  /** `m_nWindowAlpha != 255`. */
-  readonly translucent: boolean;
-  readonly battleBgm: boolean;
-  /** The volume sliders, 0..10 (`m_fEffectVolume * 10`, `m_fBGMVolume * 10`). */
-  readonly sfxStep: number;
-  readonly bgmStep: number;
-  readonly autoAttack: boolean;
-  /** `PVPCONFIRM_MODE` is NOT set on the own mover (duel requests are accepted). */
-  readonly acceptPvp: boolean;
-  /** `EQUIP_DENIAL_MODE` is NOT set (others may view the equipment). */
-  readonly allowInspect: boolean;
+export type OptionRowKind = 'check' | 'choice' | 'slider' | 'button' | 'text';
+export type OptionRowTab = 'video' | 'game' | 'advanced';
+
+/** A control of a window layout: the `APP_` name of the page and its `WIDC_` names (one per choice for radios). */
+export interface OptionLayoutBind {
+  readonly app: string;
+  readonly widc: readonly string[];
 }
 
-/** A writable option of the store; the path of `setOptionByPath` (`render.nameSelf`, `game.privacy.trade`, ...). */
-export type OptionPath = string;
+export interface OptionChoiceView {
+  readonly label: string;
+  readonly enabled: boolean;
+}
 
-export interface OptionsWindowPorts {
-  view(): OptionsWindowView;
-  /** Called after every change of a value the view reads. */
+export interface OptionRowView {
+  readonly id: string;
+  readonly kind: OptionRowKind;
+  readonly tab: OptionRowTab;
+  readonly group: string;
+  readonly groupTitle: string;
+  /** The group lives in a standalone window only: never flowed on the Advanced page. */
+  readonly standalone: boolean;
+  readonly label: string;
+  readonly tooltip: string;
+  readonly binds: readonly OptionLayoutBind[];
+  /** Placed by code at this rect of the V15 page (only the UI scale combo). */
+  readonly slot: {
+    readonly tab: 'video' | 'game';
+    readonly x: number;
+    readonly y: number;
+    readonly w: number;
+  } | null;
+  readonly value: boolean | number | string | null;
+  readonly enabled: boolean;
+  /** The control and its group are shown now. */
+  readonly visible: boolean;
+  readonly choices: readonly OptionChoiceView[];
+  /** The maximum step index of a slider. */
+  readonly steps: number;
+  readonly style: 'radios' | 'combo';
+  readonly apply: 'live' | 'restart';
+}
+
+export interface OptionsPorts {
+  rows(): readonly OptionRowView[];
+  /** Calls `fn` whenever a row may have changed (a value, the set of rows); returns the unsubscribe. */
   subscribe(fn: () => void): () => void;
-  set(path: OptionPath, value: unknown): void;
-  /** `SendOptionEnableRenderMask` with the option. */
-  setViewMask(on: boolean): void;
-  /** `SendChangePKPVPMode(PVPCONFIRM_MODE, accept ? 3 : 2)`. */
-  setAcceptPvp(accept: boolean): void;
-  /** `SendQueryEquipSetting(allow)`. */
-  setAllowInspect(allow: boolean): void;
-  /** Enters or leaves the browser's full screen (must run inside the click). */
-  setFullscreen(on: boolean): void;
+  set(id: string, value: boolean | number | string): void;
+  /** `TID_*` text. */
+  text(tid: number): string;
+  /** The own character name (the "My Information" window). */
+  characterName?(): string;
 }
 
-const NULL_VIEW: OptionsWindowView = {
-  objectDetail: 1,
-  objectDistant: 1,
-  terrainView: 1,
-  shadow: 2,
-  damageRender: false,
-  nameSelf: true,
-  nameOthers: true,
-  nameMonsters: true,
-  zoomLimit: true,
-  viewMask: true,
-  cameraLock: true,
-  weatherEffect: false,
-  hidePets: false,
-  offTarget: false,
-  ignoreNpcDialogue: false,
-  fullscreen: false,
-  sfxLevel: 5,
-  sfxRenderOff: false,
-  gamma: 1,
-  bright: 10,
-  contrast: 1,
-  trade: true,
-  whisper: true,
-  party: true,
-  messenger: true,
-  friendLogin: true,
-  instantHelp: true,
-  guide: true,
-  translucent: false,
-  battleBgm: false,
-  sfxStep: 10,
-  bgmStep: 5,
-  autoAttack: true,
-  acceptPvp: true,
-  allowInspect: true,
-};
-
-export const NULL_OPTIONS_PORTS: OptionsWindowPorts = {
-  view: () => NULL_VIEW,
+/** Ports with no rows (the windows before `optionsModule` installed the real ones). */
+export const NULL_OPTIONS_PORTS: OptionsPorts = {
+  rows: () => [],
   subscribe: () => () => undefined,
   set: () => undefined,
-  setViewMask: () => undefined,
-  setAcceptPvp: () => undefined,
-  setAllowInspect: () => undefined,
-  setFullscreen: () => undefined,
+  text: () => '',
 };
+
+/** The rows that bind a control of the page `app`, with the bind. */
+export function rowsBoundTo(
+  ports: OptionsPorts,
+  app: string,
+): { row: OptionRowView; widc: readonly string[] }[] {
+  const out: { row: OptionRowView; widc: readonly string[] }[] = [];
+  for (const row of ports.rows()) {
+    for (const b of row.binds) if (b.app === app) out.push({ row, widc: b.widc });
+  }
+  return out;
+}

@@ -5,8 +5,10 @@
 // kind inert (no icon, no execution) and never empties a slot.
 
 import type { ClientContext } from '../../app/context';
+import { MOT_BASE_ESCAPE } from '../../gen/defs/neuz';
 import { APP_INVENTORY } from '../../gen/defs/resdata';
 import { TID_GAME_MAX_SHORTCUT_CHAT } from '../../gen/defs/text';
+import { wallNow } from '../../platform/time';
 import { SC, type Shortcut } from '../../ui/dnd/shortcut';
 import { dispatchShortcut } from '../../ui/taskbar/execute';
 import type {
@@ -23,6 +25,7 @@ import type { ItemView } from '../../ui/tooltip/types';
 import { type FeatureModule, fullUi } from '../common/module';
 import { addProbeMember } from '../common/probe';
 import { sysChat } from '../common/text';
+import { SM, SM_ITEM_ID } from '../buffs/sm';
 import { chatOf } from '../chat/chatModule';
 import { motionsOf } from '../motions/motionsModule';
 import { createWireActions, snapshotFromWire } from './wire';
@@ -144,6 +147,30 @@ export const taskbarModule: FeatureModule = {
       return null;
     };
 
+    /**
+     * The radar of the free escape motion (`MOT_BASE_ESCAPE`, `CWndTaskBar::OnDraw`): while `SM_ESCAPE` runs, `RenderRadar( circleTime - left,
+     * circleTime )` with the circle time of the blinkwing the timer belongs to; in `host.now()` ms like the other radars.
+     */
+    // The end of the running timer in `ctx.now()` ms, worked out ONCE per timer: `ctx.now()` has fractions and `wallNow()` (`Date.now()`) has not,
+    // so a sum made at every call would move by a fraction of a millisecond from frame to frame, and the bar (which repaints whenever the answer
+    // of a cell differs from what it painted) would repaint every frame for as long as the timer runs.
+    let escapeAnchor: { endUnix: number; startMs: number; endMs: number } | null = null;
+    const escapeRadar = (): { startMs: number; endMs: number } | null => {
+      const timer = ctx.stores.selfStore.getState().smTimers.find((t) => t.kind === SM.ESCAPE);
+      if (!timer) {
+        escapeAnchor = null;
+        return null;
+      }
+      if (escapeAnchor?.endUnix !== timer.endUnix) {
+        const leftMs = timer.endUnix * 1000 - wallNow();
+        const circleMs = (ctx.data?.item(SM_ITEM_ID[SM.ESCAPE] ?? 0)?.circle_time ?? 0) * 1000;
+        if (leftMs <= 0 || !(circleMs > 0)) return null;
+        const endMs = ctx.now() + leftMs;
+        escapeAnchor = { endUnix: timer.endUnix, startMs: endMs - circleMs, endMs };
+      }
+      return escapeAnchor.endMs > ctx.now() ? escapeAnchor : null;
+    };
+
     const ports: TaskbarPorts = {
       execute: (sc) => {
         dispatchShortcut(sc, { chat: chatPorts(), ...shortcutPorts });
@@ -152,13 +179,18 @@ export const taskbarModule: FeatureModule = {
         const path = iconOf(sc);
         if (path === null) return null;
         if (sc.kind === SC.ITEM && items) {
+          // the number of a stackable item is always drawn, also the last one (`dwPackMax > 1` of `OnDraw`, whatever the count)
           const count = items.count(sc.id);
           const cd = items.cooldown?.(sc.id) ?? null;
           return {
             path,
-            ...(count !== null && count > 1 ? { count } : {}),
+            ...(count !== null ? { count } : {}),
             ...(cd ? { cooldown: cd } : {}),
           };
+        }
+        if (sc.kind === SC.MOTION && sc.id === MOT_BASE_ESCAPE) {
+          const cd = escapeRadar();
+          if (cd) return { path, cooldown: cd };
         }
         if (sc.kind === SC.SKILL) {
           const cd = (skillExtras?.cooldown ?? skills?.cooldown)?.(sc.type, sc.id);

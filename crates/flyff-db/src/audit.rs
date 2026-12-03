@@ -243,6 +243,7 @@ pub mod ev {
         ADMIN_NOTE = "admin.note";
         ADMIN_NOTICE = "admin.notice";
         ADMIN_JOB = "admin.job";
+        ADMIN_CONTENT = "admin.content";
         ADMIN_BACKUP = "admin.backup";
         ADMIN_MAINTENANCE = "admin.maintenance";
         // ---- reserved: no carrier in v1, never emitted (Plan/13 §25.2) ----

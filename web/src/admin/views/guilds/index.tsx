@@ -5,6 +5,9 @@ import type { CategoryModule } from '../../app/views';
 import { CreateTab } from './CreateTab';
 import { GuildDrawer } from './GuildDrawer';
 import { GuildsTab } from './GuildsTab';
+// the drawer, the roster and the list wear the `plr-*` rules of the players' stylesheet (head, tab, filter bar, section): a console opened
+// straight on Guilds never loaded it, so the header ran its text together and the filter bar stacked (D-044)
+import '../players/players.css';
 import './guilds.css';
 
 const category: CategoryModule = {

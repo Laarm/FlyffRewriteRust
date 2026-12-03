@@ -269,9 +269,17 @@ pub fn use_system(
             });
             REFUSED
         }
+        // ---- character sealing (doc 19 §18, WP-ITEM-27, PL-144, PD-20) ----
+        // The sealing is refused as a whole: the scroll answers `TID_SBEVE_NOTUSEITEM`, result 99 (not consumed,
+        // the message is sent). This is NOT `Sys::NotYet` on purpose: that variant means "a row of a later work
+        // package", and this refusal is final (the C++ flow, ref/07c §15.2, is not built).
+        II_SYS_SYS_SCR_SEAL | II_SYS_SYS_SCR_SEALCHARACTER => {
+            fx.text(TID_SBEVE_NOTUSEITEM);
+            REFUSED
+        }
         _ if later(prop) => Sys::NotYet,
-        // `II_SYS_SYS_SCR_CHANAM` (the rename goes through its own message), the seals (PL-144) and every
-        // other id: not consumed; a gift box takes it from here
+        // `II_SYS_SYS_SCR_CHANAM` (the rename goes through its own message) and every other id: not consumed;
+        // a gift box takes it from here
         _ => FALLTHROUGH,
     }
 }

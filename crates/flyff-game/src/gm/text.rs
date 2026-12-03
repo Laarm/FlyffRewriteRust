@@ -3,6 +3,7 @@
 //! substitutes them positionally into the text-table template).
 
 use crate::chat::ingress::notice::defined_text;
+use flyff_common::defs::text::TID_ADMIN_WORLDCOUNT;
 use flyff_data::texts::TextTable;
 use flyff_proto::pb;
 use flyff_rules::chat::{TEXT_CHAT, TEXT_DIAG, TEXT_GENERAL};
@@ -30,6 +31,18 @@ pub enum OutLine {
         /// The text.
         text: String,
     },
+    // ---- GM inspection (doc 23 §9.1, WP-GM-29) ----
+    /// `pb::GetPlayerCount{count}` (`/cnt`): the client prints `TID_ADMIN_WORLDCOUNT` with the number.
+    PlayerCount(u32),
+    /// `pb::GetPlayerAddr{name, addr}` (`/ip`): the client prints `[IP] name : addr`.
+    PlayerAddr {
+        /// The stored spelling of the character name.
+        name: String,
+        /// The peer address in text form.
+        addr: String,
+    },
+    /// `pb::GetCorePlayer{names}` (`/ul`): the client prints one line per name.
+    CorePlayers(Vec<String>),
 }
 
 impl OutLine {
@@ -53,6 +66,9 @@ impl OutLine {
             .into(),
             OutLine::Defined { tid, args } => defined_text(tid, args).into(),
             OutLine::ReturnSay { flag, text } => pb::ReturnSay { flag, text }.into(),
+            OutLine::PlayerCount(count) => pb::GetPlayerCount { count }.into(),
+            OutLine::PlayerAddr { name, addr } => pb::GetPlayerAddr { name, addr }.into(),
+            OutLine::CorePlayers(names) => pb::GetCorePlayer { names }.into(),
         }
     }
 
@@ -73,6 +89,16 @@ impl OutLine {
                 2 => "You cannot send a PM to yourself, silly.".to_owned(),
                 _ => format!("{text} does not exist."),
             },
+            OutLine::PlayerCount(n) => {
+                let template = texts.get(TID_ADMIN_WORLDCOUNT);
+                if template.is_empty() || template == "error" {
+                    format!("[World CCU] {n}")
+                } else {
+                    format_positional(template, &[n.to_string()])
+                }
+            }
+            OutLine::PlayerAddr { name, addr } => format!("[IP] {name} : {addr}"),
+            OutLine::CorePlayers(names) => names.join("\n"),
         }
     }
 }

@@ -27,7 +27,7 @@ import type { Picker } from './picker';
 import type { ClientMsg } from '../net/codec';
 import type { ObjectInfo, SelfInfo } from './ports';
 import { IK3_BOW, IK3_WAND } from '../gen/defs/itemkind';
-import { modifierGateOpen } from './keymap';
+import { KeyAction, modifierGateOpen } from './keymap';
 import { FOCUS_ATTACK_MS, NEXTSKILL_NONE } from './targeting';
 
 /** `BLOCKING_MINIGAMES_AND_SMELT` (§4.4): windows that stop the world clicks and show `CUR_NO`. */
@@ -226,7 +226,7 @@ export class WorldClicks implements WorldHandlers {
       } else if (
         selInfo?.isPlayer === true &&
         sel.id !== self.id &&
-        c.keys.isHeld('KeyZ') &&
+        c.keys.anyHeld(c.keymap().codes(KeyAction.Follow)) &&
         modifierGateOpen(e.mods)
       ) {
         // Z + click on another player: follow

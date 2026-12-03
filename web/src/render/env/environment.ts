@@ -92,6 +92,9 @@ export interface EnvironmentState {
   readonly lightCase: 1 | 2 | 3;
   /** The continent whose light is active, `null` outside. */
   readonly continent: number | null;
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** The blended light and fog BEFORE the boosts (what a continent transition starts from: `from` = the previous frame's `lit`). */
+  readonly lit: LightFog;
 }
 
 const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
@@ -229,6 +232,7 @@ export function computeEnvironment(input: EnvironmentInput): EnvironmentState {
     indoor: settings.indoor,
     lightCase,
     continent,
+    lit,
   };
 }
 
@@ -305,6 +309,26 @@ export class EnvironmentTracker {
 
   setWeather(kind: WeatherKind, locked: boolean): void {
     this.weatherValue = { kind, locked };
+  }
+
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** The blended light and fog of the last sampled frame before the boosts (`EnvironmentState.lit`), `null` before the first. */
+  get lastLit(): LightFog | null {
+    return this.last?.lit ?? null;
+  }
+
+  /**
+   * The light of the world cases (indoor or outdoor) for `clock`, without a continent and without a transition: what a
+   * continent transition starts from at the first frame of a world (`InitAfterCreatedPlayer`). `null` before a world was set.
+   */
+  worldLit(clock: GameClockSample): LightFog | null {
+    if (!this.settingsValue) return null;
+    return computeEnvironment({
+      folder: this.folderName,
+      settings: this.settingsValue,
+      clock,
+      ...(this.table ? { table: this.table } : {}),
+    }).lit;
   }
 
   /** The state of this frame for `clock`; `null` before a world was set. */

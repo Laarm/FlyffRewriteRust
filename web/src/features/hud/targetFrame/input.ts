@@ -42,6 +42,7 @@ export function targetInputOf(
       job: overrides.job.get(rec.objId) ?? p?.job ?? 0,
       maxHp: rec.maxHp ?? 0,
       element: 0,
+      ...(rec.idPlayer === undefined ? {} : { idPlayer: rec.idPlayer }),
     };
   }
   const prop = ctx.data?.mover(rec.propId);

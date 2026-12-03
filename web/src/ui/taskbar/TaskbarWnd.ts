@@ -24,6 +24,7 @@ import type { WndBase } from '../wnd/WndBase';
 import { WndNeuz } from '../wnd/WndNeuz';
 import {
   ACTION_ICON_DX,
+  MAX_SLOT_APPLET,
   MAX_SLOT_ITEM,
   MAX_SLOT_QUEUE,
   QUEUE_SLOT_H,
@@ -68,6 +69,14 @@ const SLOT_BG = 'rgba(0, 0, 0, 0.0)';
 const LAMP_THICK = 10;
 /** The cool-down radars and the lamp repaint about ten times a second. */
 const ANIM_MS = 100;
+/**
+ * The page number between the page arrows (`TextOut( rect.left, rect.bottom - 2, m_nSlotIndex + 1 )` of `CWndTaskBar::OnDraw`, `rect` = the up
+ * arrow): a canvas under the up arrow, one outline width larger on every side than the glyph box so that the text sits at the original's point.
+ */
+const PAGE_LABEL_W = 14 + 2 * FONT.title.outlinePx;
+const PAGE_LABEL_H = 16 + 2 * FONT.title.outlinePx;
+/** The cells of the three rows that `#syncCells` watches: the applet row at its widest, the nine item cells, the five queue cells. */
+const CELLS = MAX_SLOT_APPLET + MAX_SLOT_ITEM + MAX_SLOT_QUEUE;
 
 export class TaskbarWnd extends WndNeuz {
   readonly appId: number;
@@ -82,8 +91,22 @@ export class TaskbarWnd extends WndNeuz {
   #lamp: HTMLCanvasElement | null = null;
   #lampShown = -1;
   #lastAnim = Number.NEGATIVE_INFINITY;
-  /** The icon paths of the item slots shown at the last check, joined (an empty bar is nine separators). */
-  #iconSig = '|'.repeat(MAX_SLOT_ITEM);
+  /**
+   * What the shown cells read from the ports at the last check (applet row, the page being shown, queue row), compared in place at every
+   * `process` so that nothing is allocated while nothing changes: the picture path, the stack number and the start and end of a
+   * cool-down that is still running (`0` for none). The owners of that state (the inventory, the skill runtime, the lord feature) do not
+   * tell the taskbar; the original redraws the whole bar every frame, so this is the port's equivalent of "everything on it is live".
+   */
+  readonly #cellPath: (string | null)[] = Array.from({ length: CELLS }, () => null);
+  readonly #cellCount = new Float64Array(CELLS);
+  readonly #cellStart = new Float64Array(CELLS);
+  readonly #cellEnd = new Float64Array(CELLS);
+  /** `IsSMMode(SM_ACTPOINT)` as painted (the shade of the queue cells): it changes with a buff, not with the taskbar model. */
+  #apFree = false;
+  /** A radar is running on a shown cell at the last check: the bar repaints about ten times a second. */
+  #radarRunning = false;
+  /** The last check found something different from what was painted. */
+  #cellsChanged = false;
   /** Origins of the three rows in client coordinates (the layout's placeholders). */
   #origins = { applets: { x: 0, y: 0 }, items: { x: 0, y: 0 }, queue: { x: 0, y: 0 } };
   readonly #loading = new Set<string>();
@@ -116,7 +139,17 @@ export class TaskbarWnd extends WndNeuz {
     }
     // the action-skill icon sits left of the queue (§11.1)
     const q = this.#origins.queue;
-    this.addCustomCanvas('action', rectXYWH(q.x - ACTION_ICON_DX, q.y, SLOT_SIZE, SLOT_SIZE));
+    this.addCustomCanvas('action', rectXYWH(q.x - ACTION_ICON_DX, q.y, SLOT_SIZE, SLOT_SIZE), true);
+    // the number of the item page, under the up arrow (a layout without the arrows has none)
+    const up = this.getWndCtrl('WIDC_UP');
+    if (up) {
+      const o = FONT.title.outlinePx;
+      this.addCustomCanvas(
+        'page',
+        rectXYWH(up.rect.l - o, up.rect.b - 2 - o, PAGE_LABEL_W, PAGE_LABEL_H),
+        true,
+      );
+    }
     for (const key of ['WIDC_CUSTOM1', 'WIDC_CUSTOM2', 'WIDC_CUSTOM3'] as const) {
       this.customCanvas(key);
     }
@@ -226,7 +259,26 @@ export class TaskbarWnd extends WndNeuz {
       this.#paintQueueState(ctx);
     } else if ((id as string) === 'action') {
       this.#paintPath(ctx, 'icon/icon_actionskill.dds', 0, 0, SLOT_SIZE, SLOT_SIZE);
+    } else if ((id as string) === 'page') {
+      this.#paintPage(ctx);
     }
+  }
+
+  /** The page number `m_nSlotIndex + 1` in the window-title font: white with the outline of that font (`FONT.title`). */
+  #paintPage(ctx: CanvasRenderingContext2D): void {
+    const t = String(this.#deps.model.get().page + 1);
+    ctx.font = cssFont(FONT.title);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const o = FONT.title.outlinePx;
+    ctx.fillStyle = FONT.title.outlineColor;
+    for (let dx = -o; dx <= o; dx += 1) {
+      for (let dy = -o; dy <= o; dy += 1) {
+        if (dx !== 0 || dy !== 0) ctx.fillText(t, o + dx, o + dy);
+      }
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(t, o, o);
   }
 
   #paintSlot(
@@ -244,18 +296,22 @@ export class TaskbarWnd extends WndNeuz {
     const icon = this.#iconOf(sc);
     if (!icon) return;
     this.#paintPath(ctx, icon.path, x, y, w, h);
-    if (icon.count !== undefined && icon.count > 1) {
+    if (icon.count !== undefined) {
       this.#paintCount(ctx, icon.count, x + w - 1, y + h - 2);
     }
-    // the cool-down of an item group / a skill (`RenderRadar`): not on the queue row (the original draws none there)
+    // the cool-down of an item group / a skill (`RenderRadar`): not on the queue row (the original draws none there), and only while it runs
+    // (`dwEnd != 0 && dwEnd > dwCur`: a port that keeps answering a finished cool-down draws nothing)
     if (radar && icon.cooldown) {
-      drawRadar(
-        ctx,
-        x,
-        y,
-        this.env.host.now() - icon.cooldown.startMs,
-        icon.cooldown.endMs - icon.cooldown.startMs,
-      );
+      const now = this.env.host.now();
+      if (now < icon.cooldown.endMs) {
+        drawRadar(
+          ctx,
+          x,
+          y,
+          now - icon.cooldown.startMs,
+          icon.cooldown.endMs - icon.cooldown.startMs,
+        );
+      }
     }
   }
 
@@ -627,9 +683,14 @@ export class TaskbarWnd extends WndNeuz {
 
   override process(now: number): void {
     this.#syncItems();
-    this.#syncIcons();
-    // a cool-down runs (the radar) or the points changed by the clock: repaint about ten times a second
-    if (now - this.#lastAnim >= ANIM_MS && this.#deps.ports.animating?.() === true) {
+    this.#syncCells(now);
+    // a cool-down runs (the radar sweeps) or the port says something else moves: repaint about ten times a second; a change of what the cells
+    // show (a number, a picture, a radar that started or ended) repaints at once
+    if (
+      this.#cellsChanged ||
+      (now - this.#lastAnim >= ANIM_MS &&
+        (this.#radarRunning || this.#deps.ports.animating?.() === true))
+    ) {
       this.#lastAnim = now;
       this.invalidate();
     }
@@ -638,20 +699,63 @@ export class TaskbarWnd extends WndNeuz {
   }
 
   /**
-   * A shown item slot whose PICTURE changed without a change of the model repaints the bar: a pet that grew a grade
-   * (`item/itm_tiger_00.dds` -> `_01`, bug #017) keeps its slot, its id and its shortcut, only the icon path the port answers differs.
+   * What the shown cells read from the ports differs from what was painted (the stack number after a potion was used, a cool-down that
+   * started or ended, a picture that became known late: a pet that grew a grade `itm_tiger_00` -> `_01`, bug #017; a skill whose table
+   * arrived after the join batch): the bar repaints. Also `SM_ACTPOINT`, which decides the shade of the queue cells.
    */
-  #syncIcons(): void {
+  #syncCells(now: number): void {
     const s = this.#deps.model.get();
-    const row = s.items[s.page] ?? [];
-    let sig = '';
-    for (let i = 0; i < MAX_SLOT_ITEM; i += 1) {
-      const sc = row[i];
-      sig += `${sc?.kind === SC.ITEM ? (this.#iconOf(sc)?.path ?? '') : ''}|`;
+    this.#cellsChanged = false;
+    this.#radarRunning = false;
+    const free = this.#deps.ports.actionPointsFree?.() ?? false;
+    if (free !== this.#apFree) {
+      this.#apFree = free;
+      this.#cellsChanged = true;
     }
-    if (sig === this.#iconSig) return;
-    this.#iconSig = sig;
-    this.invalidate();
+    for (let i = 0; i < MAX_SLOT_APPLET; i += 1) {
+      this.#watch(i, i < this.spec.appletSlots ? (s.applets[i] ?? null) : null, now);
+    }
+    const row = s.items[s.page];
+    for (let i = 0; i < MAX_SLOT_ITEM; i += 1) {
+      this.#watch(MAX_SLOT_APPLET + i, row?.[i] ?? null, now);
+    }
+    for (let i = 0; i < MAX_SLOT_QUEUE; i += 1) {
+      this.#watch(MAX_SLOT_APPLET + MAX_SLOT_ITEM + i, s.queue[i] ?? null, now);
+    }
+  }
+
+  /** One cell of {@link #syncCells}: reads the port once and compares with what was seen. */
+  #watch(cell: number, sc: Shortcut | null, now: number): void {
+    let path: string | null = null;
+    let count = 0;
+    let start = 0;
+    let end = 0;
+    if (sc && sc.kind !== SC.NONE) {
+      const icon = this.#iconOf(sc);
+      if (icon) {
+        path = icon.path;
+        count = icon.count ?? 0;
+        const cd = icon.cooldown;
+        // a cool-down that is over is no cool-down (`dwEnd > dwCur`): the port may keep answering it
+        if (cd && now < cd.endMs) {
+          start = cd.startMs;
+          end = cd.endMs;
+          this.#radarRunning = true;
+        }
+      }
+    }
+    if (
+      path !== this.#cellPath[cell] ||
+      count !== this.#cellCount[cell] ||
+      start !== this.#cellStart[cell] ||
+      end !== this.#cellEnd[cell]
+    ) {
+      this.#cellPath[cell] = path;
+      this.#cellCount[cell] = count;
+      this.#cellStart[cell] = start;
+      this.#cellEnd[cell] = end;
+      this.#cellsChanged = true;
+    }
   }
 
   /**

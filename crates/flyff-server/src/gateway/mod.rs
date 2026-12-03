@@ -13,6 +13,7 @@
 pub mod clock;
 pub mod iplimit;
 pub mod lobby_port;
+pub mod netcount;
 pub mod pipeline;
 pub mod router;
 pub mod session;
@@ -27,6 +28,7 @@ pub use lobby_port::{
     DirectoryInfo, GatewaySession, GatewayState, HelloOutcome, LobbyOutcome, LobbyPort, SessionCtl,
     SessionDirectory, SessionHandle, SessionMeta,
 };
+pub use netcount::{NetTotals, SessionNet, SessionNetSnapshot, TagRow, TagStat};
 pub use pipeline::{DropReason, InboundPipeline, Limits, Route, Verdict, route};
 pub use router::run_net_event_router;
 pub use sink::{SinkMode, SinkShared, WsSink, close_code};

@@ -10,6 +10,7 @@ import type { ClientMsg } from '../net/codec';
 import type { PickProxy, Ray3, ScreenRect, Vec3LH } from '../render/types';
 import type { CameraSubject } from './camera/backCamera';
 import type { PointerLockPort } from './flight';
+import type { Keymap } from './keymapModel';
 import type { InputMode, RouterWindows } from './router';
 
 export type { InputMode, RouterWindows };
@@ -336,6 +337,9 @@ export interface InputHooks {
   guildFurniture?(id: number): boolean;
   /** Esc without a placement: `GuildHouse->m_dwSelectedObjID = NULL_ID`. */
   clearFurnitureSelection?(): void;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** `SendMoverFocus` of a game master that focuses a player (`World.cpp:349-358`; also on a re-click): the feature sends `MoverFocusReq` for authority >= L and shows the reply. */
+  gmFocus?(id: number): void;
 }
 
 /** The chat line of the telescope and the system notices (`ui.chat.putString`). */
@@ -353,6 +357,8 @@ export interface InputDeps {
   /** `CursorManager.setWorldCursor`. */
   setWorldCursor(id: number): void;
   options(): InputOptions;
+  /** The effective keymap (WP-INPUT-18, `flyff.keymap.v1`); absent = the compiled defaults. */
+  keymap?(): Keymap;
   features(): InputFeatures | null;
   self(): SelfInfo | null;
   /** The item in the active hand, `null` for bare hands. */

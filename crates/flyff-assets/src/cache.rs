@@ -380,48 +380,7 @@ impl Cache {
         clock: Arc<dyn Clock>,
     ) -> Result<Cache, AssetError> {
         let root = root.into();
-        let io_err =
-            |what: &str, e: &io::Error| AssetError::io(format!("{what} {}", root.display()), e);
-        fs::create_dir_all(&root).map_err(|e| io_err("create", &e))?;
-
-        let version_path = root.join("VERSION");
-        match fs::read_to_string(&version_path) {
-            Ok(s) if s == CACHE_VERSION => {}
-            Ok(_) => {
-                tracing::info!(dir = %root.display(), "cache VERSION changed, wiping derived assets");
-                wipe_known(&root);
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let foreign: Vec<String> = fs::read_dir(&root)
-                    .map_err(|e| io_err("read", &e))?
-                    .flatten()
-                    .map(|ent| ent.file_name().to_string_lossy().into_owned())
-                    .filter(|n| !KNOWN.contains(&n.as_str()))
-                    .collect();
-                if !foreign.is_empty() {
-                    return Err(AssetError::new(
-                        crate::AssetErrorKind::Io,
-                        format!(
-                            "{} is not empty and has no cache VERSION file (found {:?}); refusing to use it as the asset cache",
-                            root.display(),
-                            foreign.iter().take(5).collect::<Vec<_>>()
-                        ),
-                    ));
-                }
-                wipe_known(&root);
-            }
-            Err(e) => return Err(io_err("read VERSION in", &e)),
-        }
-
-        for sub in ["data", "gen", "res-gz", "server", "index", "tmp", "jobs"] {
-            fs::create_dir_all(root.join(sub)).map_err(|e| io_err("create", &e))?;
-        }
-        if !root.join("CACHEDIR.TAG").exists() {
-            fs::write(root.join("CACHEDIR.TAG"), CACHEDIR_TAG).map_err(|e| io_err("write", &e))?;
-        }
-        if !version_path.exists() {
-            fs::write(&version_path, CACHE_VERSION).map_err(|e| io_err("write", &e))?;
-        }
+        Cache::ensure_layout(&root)?;
 
         let cache = Cache {
             tmp_dir: root.join("tmp"),
@@ -445,6 +404,58 @@ impl Cache {
         cache.clean_tmp();
         cache.walk_usage();
         Ok(cache)
+    }
+
+    /// The layout half of [`Cache::open`]: creates the root, checks `VERSION` (any other content wipes the known
+    /// entries), refuses a foreign non-empty directory without `VERSION`, creates the sub-directories and writes
+    /// `CACHEDIR.TAG` and `VERSION`. It is idempotent and touches nothing else, so `content_hashes::stamp_vfs`
+    /// (WP-WEB-23) can call it BEFORE the game data is loaded (the stamp must run first, `AssetPrep::start` only
+    /// after the load) and write `index/content-hashes.bin` into a layout that `Cache::open` later accepts
+    /// without losing the file.
+    pub fn ensure_layout(root: &Path) -> Result<(), AssetError> {
+        let io_err =
+            |what: &str, e: &io::Error| AssetError::io(format!("{what} {}", root.display()), e);
+        fs::create_dir_all(root).map_err(|e| io_err("create", &e))?;
+
+        let version_path = root.join("VERSION");
+        match fs::read_to_string(&version_path) {
+            Ok(s) if s == CACHE_VERSION => {}
+            Ok(_) => {
+                tracing::info!(dir = %root.display(), "cache VERSION changed, wiping derived assets");
+                wipe_known(root);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let foreign: Vec<String> = fs::read_dir(root)
+                    .map_err(|e| io_err("read", &e))?
+                    .flatten()
+                    .map(|ent| ent.file_name().to_string_lossy().into_owned())
+                    .filter(|n| !KNOWN.contains(&n.as_str()))
+                    .collect();
+                if !foreign.is_empty() {
+                    return Err(AssetError::new(
+                        crate::AssetErrorKind::Io,
+                        format!(
+                            "{} is not empty and has no cache VERSION file (found {:?}); refusing to use it as the asset cache",
+                            root.display(),
+                            foreign.iter().take(5).collect::<Vec<_>>()
+                        ),
+                    ));
+                }
+                wipe_known(root);
+            }
+            Err(e) => return Err(io_err("read VERSION in", &e)),
+        }
+
+        for sub in ["data", "gen", "res-gz", "server", "index", "tmp", "jobs"] {
+            fs::create_dir_all(root.join(sub)).map_err(|e| io_err("create", &e))?;
+        }
+        if !root.join("CACHEDIR.TAG").exists() {
+            fs::write(root.join("CACHEDIR.TAG"), CACHEDIR_TAG).map_err(|e| io_err("write", &e))?;
+        }
+        if !version_path.exists() {
+            fs::write(&version_path, CACHE_VERSION).map_err(|e| io_err("write", &e))?;
+        }
+        Ok(())
     }
 
     /// The cache root.

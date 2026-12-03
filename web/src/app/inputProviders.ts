@@ -66,6 +66,9 @@ export interface InputProviders {
    * `GuildHouse->m_dwSelectedObjID` (45 WP-CFEAT-46): `select( id )` when the focus lands on a guild-house furniture (the storage window follows), `clear()` on Esc (`NULL_ID`).
    */
   guildFurniture?: { select(id: number): void; clear(): void };
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** `SendMoverFocus` (45 `features/gm`): a game master focused a player (object id; also on a re-click). Absent: inert. */
+  gmFocus?: (id: number) => void;
 }
 
 const tables = new WeakMap<ClientContext, InputProviders>();

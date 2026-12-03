@@ -10,6 +10,7 @@
 //! opened leniently and the game data is `GameData::default()`.
 
 use crate::config::{Config, ResolvedPaths};
+use flyff_assets::content_hashes::StampReport;
 use flyff_data::load::log::write_diagnostics_file;
 use flyff_data::{ClientData, GameData};
 use flyff_script::Severity;
@@ -65,6 +66,8 @@ pub struct DataLoadReport {
     pub steps_stub: u32,
     /// The data fingerprint (`GameData.meta.fingerprint`) as 32 hex digits.
     pub fingerprint: String,
+    /// The content-hash stamp of `assets.fingerprint_mode = "content"` (WP-WEB-23); `None` in `stat` mode.
+    pub stamp: Option<StampReport>,
 }
 
 /// The result of [`load`].
@@ -79,8 +82,24 @@ pub struct LoadedData {
     pub report: DataLoadReport,
 }
 
-/// Opens the VFS for `paths` (the layered index of 14 §2, `cp1252_lossy` from `[data]`).
+/// Opens the VFS for `paths` (the layered index of 14 §2, `cp1252_lossy` from `[data]`); with
+/// `assets.fingerprint_mode = "content"` the VFS comes back content-stamped (see [`open_vfs_stamped`]).
 pub fn open_vfs(cfg: &Config, paths: &ResolvedPaths, strict: bool) -> Result<Vfs, DataLoadError> {
+    open_vfs_stamped(cfg, paths, strict).map(|(vfs, _)| vfs)
+}
+
+/// [`open_vfs`] plus the counters of the content stamp (`None` in `stat` mode).
+///
+/// In `content` mode (WP-WEB-23) the stamp runs right after the index is built and BEFORE
+/// `flyff_data::load_all` (the data fingerprint copies the `SourceRecord`s of the loaders), so it also runs for
+/// `DataMode::Empty` and for every caller of [`load`]: `serve`, `prepare`, `check`, `export`, the `db` command and
+/// the offline `flyff grant --item` hash an unseen tree once (the memo `cache/index/content-hashes.bin` makes the
+/// next start free). It creates the `cache/` layout when it was missing.
+pub fn open_vfs_stamped(
+    cfg: &Config,
+    paths: &ResolvedPaths,
+    strict: bool,
+) -> Result<(Vfs, Option<StampReport>), DataLoadError> {
     let vfs_cfg = flyff_vfs::VfsConfig::new(&paths.resource).with_overrides(&paths.overrides);
     let opened = if strict {
         Vfs::open(&vfs_cfg)
@@ -95,7 +114,24 @@ pub fn open_vfs(cfg: &Config, paths: &ResolvedPaths, strict: bool) -> Result<Vfs
         )),
     })?;
     vfs.set_cp1252_lossy(cfg.data.cp1252_lossy);
-    Ok(vfs)
+    let stamp = stamp_if_content(cfg, paths, &mut vfs)?;
+    Ok((vfs, stamp))
+}
+
+/// Stamps `vfs` with the content hashes when `assets.fingerprint_mode = "content"` (the shared call of
+/// [`open_vfs_stamped`] and `AssetsState::open`); `None` and no I/O in `stat` mode.
+pub fn stamp_if_content(
+    cfg: &Config,
+    paths: &ResolvedPaths,
+    vfs: &mut Vfs,
+) -> Result<Option<StampReport>, DataLoadError> {
+    if cfg.assets.fingerprint_mode != "content" {
+        return Ok(None);
+    }
+    let threads = crate::assets::prep_config(cfg, paths).resolved_threads();
+    flyff_assets::content_hashes::stamp_vfs(vfs, &paths.cache, threads)
+        .map(Some)
+        .map_err(|e| DataLoadError::Data(e.detail))
 }
 
 /// Step S6 (B): VFS index and game data. `diag_log` (when `Some`) receives `data-load.jsonl`.
@@ -106,12 +142,13 @@ pub fn load(
     diag_log: Option<&Path>,
 ) -> Result<LoadedData, DataLoadError> {
     let t0 = Instant::now();
-    let vfs = open_vfs(cfg, paths, mode == DataMode::Load)?;
+    let (vfs, stamp) = open_vfs_stamped(cfg, paths, mode == DataMode::Load)?;
     let vfs_ms = elapsed_ms(t0);
     let mut report = DataLoadReport {
         vfs_files: vfs.len(),
         override_files: vfs.override_entries().count(),
         vfs_ms,
+        stamp,
         ..DataLoadReport::default()
     };
     if mode == DataMode::Empty {
@@ -176,6 +213,17 @@ pub fn load(
 
 /// Logs the report the way the start-up sequence shows it (info line + one warning per stored Error).
 pub fn log_report(r: &DataLoadReport, mode: DataMode) {
+    if let Some(s) = &r.stamp {
+        tracing::info!(
+            files = s.files,
+            hashed = s.hashed,
+            reused = s.reused,
+            unreadable = s.unreadable,
+            bytes_hashed = s.bytes_hashed,
+            ms = s.ms,
+            "content hashes stamped (assets.fingerprint_mode = content)"
+        );
+    }
     if mode == DataMode::Empty {
         return;
     }

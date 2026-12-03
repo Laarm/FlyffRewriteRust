@@ -42,6 +42,7 @@ import {
   TID_GAME_VOTE_COMPLETE,
 } from '../../../gen/defs/text';
 import { CHATSTY } from '../../../ui/chat/styles';
+import { CAPTION_TINT_ANNOUNCE } from '../../hud/captions';
 import {
   ELECTION_STATE,
   type Election,
@@ -106,6 +107,8 @@ export type LordEffect =
       readonly tid: number;
       readonly args: readonly (string | number)[];
       readonly small: boolean;
+      /** `dwColor` of `AddCaption` (ARGB); absent = the default caption colour. */
+      readonly color?: number;
     }
   /** `GetPlayerData( id, TRUE )`: one query when the cache lacks the character. */
   | { readonly kind: 'need'; readonly id: number }
@@ -414,7 +417,8 @@ export function reduceEventCreate(slice: LordSlice, m: LEventCreateNtf, env: Lor
     slice: { ...slice, events: [...slice.events, comp] },
     effects: [
       { kind: 'need', id: c.idPlayer },
-      { kind: 'caption', tid: captionTid, args: [], small: false },
+      // `CLEvent::DoTestAddComponent` (`clord.cpp:300`): the pale-yellow tint of the announcements
+      { kind: 'caption', tid: captionTid, args: [], small: false, color: CAPTION_TINT_ANNOUNCE },
       { kind: 'chat', tid: lineTid, args, colorTid: TID_ADMIN_ANNOUNCE, style: CHATSTY.SYSTEM },
     ],
   };

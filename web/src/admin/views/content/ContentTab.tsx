@@ -1,9 +1,12 @@
-// World & Content -> Content (Plan/25 section 7.3): the panels of the later systems (Event.lua, lord, tax, secret room, guild siege, rainbow race,
-// quiz, instance dungeons, housing) from `content/registry.ts`. Each panel says what it will show and offer and which work package it waits for;
-// once a panel's system exists its view is registered there and shows here.
-import { useState } from 'react';
+// World & Content -> Content (Plan/25 section 7.3; WP-ADMIN-31): the ten panels of the systems of Phase C (Event.lua, lord, tax, secret room, guild
+// siege, 1:1 guild combat, rainbow race, quiz, instance dungeons, housing) from `content/registry.ts`. Each panel's view is registered by
+// `panels/index.ts` and polls its own REST read; a panel without a view, or whose read answers `501`, says what it will show and offer and which work
+// package it waits for. The selected panel is in the URL (`#/content/content?p=<id>`).
 import { NeedsFeature } from '../../components';
+import type { TabProps } from '../../app/views';
 import { CONTENT_PANELS, panelView, type ContentPanel } from '../../content/registry';
+import { navigate, useRouteStore } from '../../stores/route';
+import './panels';
 import { T } from './strings';
 
 const K = T.content;
@@ -34,9 +37,12 @@ function PanelBody({ panel }: { readonly panel: ContentPanel }) {
   );
 }
 
-export function ContentTab() {
-  const [id, setId] = useState<string>(CONTENT_PANELS[0]?.id ?? '');
-  const panel = CONTENT_PANELS.find((p) => p.id === id) ?? CONTENT_PANELS[0];
+export function ContentTab({ route }: Partial<TabProps> = {}) {
+  // the shell passes the route it reads from the store; a tab rendered on its own reads the store itself
+  const stored = useRouteStore((s) => s.route);
+  const wanted = (route ?? stored)?.params['p'];
+  const panel = CONTENT_PANELS.find((p) => p.id === wanted) ?? CONTENT_PANELS[0];
+  const id = panel?.id ?? '';
   return (
     <div className="content-tab">
       <p className="adm-muted">{K.hint}</p>
@@ -50,7 +56,10 @@ export function ContentTab() {
                   className={`content-nav__item ${p.id === id ? 'is-selected' : ''}`}
                   aria-current={p.id === id ? 'page' : undefined}
                   onClick={() => {
-                    setId(p.id);
+                    navigate(
+                      { category: 'content', tab: 'content', params: { p: p.id } },
+                      { replace: true },
+                    );
                   }}
                 >
                   {p.title}
@@ -64,7 +73,7 @@ export function ContentTab() {
           {panel && (
             <>
               <h3 className="content-h">{panel.title}</h3>
-              <PanelBody panel={panel} />
+              <PanelBody key={panel.id} panel={panel} />
             </>
           )}
         </section>

@@ -7,11 +7,12 @@
 // markup (`SetParsingString` with the default `PS_USE_MACRO`, source wins over the plan text that calls plain
 // `setString` literal); `setLiteral` keeps text as is.
 
-import { rectHeight, rectWidth } from '../layout/geometry';
+import { type Rect, rectEq, rectHeight, rectWidth } from '../layout/geometry';
 import type { ControlLayout } from '../layout/registry';
 import { WBS_VSCROLL, WTYPE_TEXT } from '../layout/styles';
 import { FONT, type FontSpec, lineHeight, textMetricsEpoch } from '../text/fonts';
 import { layoutRich, type RichLine } from '../text/layout';
+import { planBlock, RoomBase, roomOf } from '../text/textRoom';
 import {
   DEFAULT_TEXT_COLOR,
   deleteRange,
@@ -51,6 +52,11 @@ export class TextCtrl extends Control<TextState> {
   #runs: RichRun[];
   #bar: ScrollBar | null = null;
   #epoch = textMetricsEpoch.get();
+  #fitRoom = false;
+  readonly #fitBase = new RoomBase();
+  /** The line space the owner asked for (`setLineSpace`); the room rule may tighten the effective one. */
+  #ownSpace = TEXT_LINE_SPACE;
+  #fitting = false;
 
   constructor(layout: ControlLayout | null = null) {
     super(WTYPE_TEXT, layout, {
@@ -176,7 +182,19 @@ export class TextCtrl extends Control<TextState> {
   }
 
   setLineSpace(space: number): void {
+    this.#ownSpace = space;
     this.state.patch({ lineSpace: space });
+    this.#layout();
+  }
+
+  /**
+   * Turns the room rule on or off (see the header). Off puts the rect, the font and the line space back. A text control with
+   * `WBS_VSCROLL` scrolls instead: the rule is for the ones without a bar.
+   */
+  setFitRoom(on: boolean): void {
+    if (this.#fitRoom === on) return;
+    this.#fitRoom = on;
+    if (!on) this.#unfit();
     this.#layout();
   }
 
@@ -196,8 +214,54 @@ export class TextCtrl extends Control<TextState> {
     );
   }
 
+  /** The room rule: the font, the line space and the rect for the text in the room the window has now. */
+  #fit(): void {
+    if (!this.isCreated) return;
+    this.#fitting = true;
+    try {
+      const own = this.rectWindowValue;
+      const base = this.#fitBase.base(own);
+      const room = roomOf(this, base);
+      const clientH = rectHeight(this.rectClientValue) - (own.b - base.b);
+      const width = Math.max(0, rectWidth(this.rectClientValue));
+      const plan = planBlock(
+        (font) => layoutRich(this.#runs, width, font, true).length,
+        clientH,
+        room.below,
+        this.#ownSpace,
+      ) ?? { font: FONT.text, lineSpace: this.#ownSpace, grow: room.below };
+      this.font = plan.font;
+      if (this.state.get().lineSpace !== plan.lineSpace) {
+        this.state.patch({ lineSpace: plan.lineSpace });
+      }
+      this.#resize({ ...base, b: base.b + plan.grow }, own);
+      this.#fitBase.applied({ ...base, b: base.b + plan.grow });
+    } finally {
+      this.#fitting = false;
+    }
+  }
+
+  /** Puts the rect, the font and the line space back to what the control has without the rule. */
+  #unfit(): void {
+    const own = this.rectWindowValue;
+    const base = this.#fitBase.base(own);
+    this.#fitBase.reset();
+    this.font = FONT.text;
+    this.state.patch({ lineSpace: this.#ownSpace });
+    this.#resize(base, own);
+  }
+
+  /** A new window rect without `onSize` (only the height changes, so the lines stay valid); the skin and the bar follow. */
+  #resize(next: Rect, own: Rect): void {
+    if (rectEq(next, own)) return;
+    this.setWndRect(next, false);
+    this.#bar?.setWndRect(ownerScrollBarRect(this));
+    this.requestBake();
+  }
+
   #layout(): void {
     this.#epoch = textMetricsEpoch.get();
+    if (this.#fitRoom && !this.#fitting) this.#fit();
     const lines = layoutRich(
       this.#runs,
       Math.max(0, rectWidth(this.rectClientValue)),

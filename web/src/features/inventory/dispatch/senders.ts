@@ -16,6 +16,7 @@ import {
   AngelMaterialSchema,
   CreateAngelSchema,
   FeedPocketInactiveSchema,
+  PetTamerMistakeSchema,
   UsePetFeedSchema,
 } from '../../../gen/proto/flyff/v1/pet_pb';
 import {
@@ -99,6 +100,11 @@ export function createDispatchSenders(ctx: ClientContext, base: InventorySenders
     usePetFeed(feedObjId) {
       // legacy-send: SendUsePetFeed
       send({ case: 'usePetFeed', value: create(UsePetFeedSchema, { feedObjId }) });
+    },
+    // ---- closure (task ui-closure, WP-UI-68, WP-CFEAT-50)
+    petTamerMistake(objId) {
+      // legacy-send: SendPetTamerMistake
+      send({ case: 'petTamerMistake', value: create(PetTamerMistakeSchema, { objId }) });
     },
     createMonster(objId, pos) {
       // legacy-send: SendCreateMonster

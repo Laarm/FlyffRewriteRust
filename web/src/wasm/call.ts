@@ -40,6 +40,9 @@ export const CATEGORY_CAPS: Readonly<Record<BudgetCategory, number>> = {
   R: FRAME_CALL_BUDGET,
 };
 
+/** The budget categories in a fixed order (iterated by `endWasmFrame` without allocating). */
+const BUDGET_CATEGORIES: readonly BudgetCategory[] = ['F', 'C', 'Q', 'L', 'R'];
+
 /** Counters of the boundary calls (a copy; see {@link callStats}). */
 export interface CallStats {
   /** Budgeted calls (F, C, Q, L, R) of the current iteration. */
@@ -229,19 +232,26 @@ export function endWasmFrame(): void {
   const s = state;
   s.frames += 1;
   s.maxCalls = Math.max(s.maxCalls, s.calls);
-  for (const c of Object.keys(s.byCategory) as BudgetCategory[]) {
-    s.maxByCategory[c] = Math.max(s.maxByCategory[c], s.byCategory[c]);
+  // ---- measure-client (task measure-client, WP-CLIENT-32): no allocation per iteration. The category list is a module constant, the
+  // per-category counters are reset in place, and the `info` object of the hook exists only when the hook is called (the allocation test
+  // of `game/loop.alloc.test.ts` measured ~220 B/frame for `Object.keys`, the `some` closure, the info copy and the fresh counter object).
+  let overCap = false;
+  for (const c of BUDGET_CATEGORIES) {
+    const n = s.byCategory[c];
+    if (n > s.maxByCategory[c]) s.maxByCategory[c] = n;
+    if (n > CATEGORY_CAPS[c]) overCap = true;
   }
   s.maxUiCalls = Math.max(s.maxUiCalls, s.uiFrame);
   s.uiFrame = 0;
-  const overSum = s.calls > FRAME_CALL_BUDGET;
-  const overCap = (Object.keys(CATEGORY_CAPS) as (keyof typeof CATEGORY_CAPS)[]).some(
-    (c) => s.byCategory[c] > CATEGORY_CAPS[c],
-  );
-  const info = { calls: s.calls, byCategory: { ...s.byCategory } };
+  const over = s.calls > FRAME_CALL_BUDGET || overCap;
+  const info = over ? { calls: s.calls, byCategory: { ...s.byCategory } } : null;
   s.calls = 0;
-  s.byCategory = { F: 0, C: 0, Q: 0, L: 0, R: 0 };
-  if (overSum || overCap) {
+  s.byCategory.F = 0;
+  s.byCategory.C = 0;
+  s.byCategory.Q = 0;
+  s.byCategory.L = 0;
+  s.byCategory.R = 0;
+  if (info !== null) {
     s.overBudget += 1;
     s.hooks.onOverBudget?.(info);
   }

@@ -279,6 +279,8 @@ export class StartMenu {
       if (!menu) return;
       const layout = this.#d.wm.layoutRect;
       const h = menu.rectWindow.b - menu.rectWindow.t;
+      // `features.update_taskbar` (`__UPDATE_TASKBAR`, D-024) has nothing to switch here: the original's taskbar is fixed at the bottom and is as wide
+      // as the device, so the define's `x = taskbar.left` and the other branch's `x = 0` are the same place (`WndTaskBar.cpp:499, 1190-1210, 1420-1455`)
       menu.move({ x: 0, y: startMenuY(layout.b, h) });
       menu.setVisible(true);
       menu.setFocus();

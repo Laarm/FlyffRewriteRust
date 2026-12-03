@@ -2,7 +2,10 @@
 // on a LAN is the primary deployment). `detectCapabilities()` is side-effect free (the three flags the context needs);
 // `probeCapabilities()` adds the WebGL probe (a throw-away canvas), the S3TC extension, hardware numbers and the quality
 // tier RECOMMENDATION (41 R13): advisory only, logged once, never applied automatically (owner 2026-10-29). The renderer
-// starts in the tier of `startTier()`: Medium (the original options) unless the player asks for another one in the address.
+// starts in the tier of `startTier()`: Medium (the original options) unless the player asks for another one in the address
+// (`urlTier`; WP-REND-35 writes that choice into the options store). The recommendation is `render/recommend.ts` (pure).
+
+import { readPlatform, recommendTier } from '../render/recommend';
 
 export type QualityTier = 'low' | 'medium' | 'high';
 
@@ -23,6 +26,8 @@ export interface Capabilities {
   readonly renderer?: string;
   /** SwiftShader, llvmpipe, Microsoft Basic Render: no GPU. */
   readonly softwareGl?: boolean;
+  /** A phone or tablet class platform (agent string, client hint, touch points of a Macintosh agent). */
+  readonly mobile?: boolean;
   /** Fetch concurrency: 6 on http (HTTP/1.1), 12 on https (h2). */
   readonly fetchConcurrency?: number;
   /** `document.fonts.check('12px Verdana')` (PL-126: Verdana when present, else DejaVu Sans). */
@@ -47,6 +52,9 @@ export function detectCapabilities(): Capabilities {
 export interface NavLike {
   readonly hardwareConcurrency?: number;
   readonly deviceMemory?: number;
+  readonly userAgent?: string;
+  readonly maxTouchPoints?: number;
+  readonly userAgentData?: { readonly mobile?: boolean };
 }
 
 /** The environment of the probes (tests pass fakes). */
@@ -69,32 +77,39 @@ const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render|microsoft 
 
 /**
  * The quality tier a device could manage (41 R13): a software renderer or a small machine is `low`. A recommendation for the
- * log and the options window; the renderer never starts in it by itself (owner 2026-10-29).
+ * log and the options window; the renderer never starts in it by itself (owner 2026-10-29). The rules are `recommendTier` of
+ * `render/recommend.ts` (WP-REND-35), the one place of the heuristic.
  */
 export function proposeQualityTier(
-  c: Pick<Capabilities, 'softwareGl' | 'deviceMemory' | 'hardwareConcurrency' | 'maxTextureSize'>,
+  c: Pick<
+    Capabilities,
+    'softwareGl' | 'deviceMemory' | 'hardwareConcurrency' | 'maxTextureSize' | 'renderer' | 'mobile'
+  >,
 ): QualityTier {
-  if (c.softwareGl === true) return 'low';
-  const mem = c.deviceMemory;
-  const cores = c.hardwareConcurrency ?? 4;
-  if ((mem !== undefined && mem <= 2) || cores <= 2) return 'low';
-  if ((mem === undefined || mem >= 8) && cores >= 6 && (c.maxTextureSize ?? 0) >= 16384)
-    return 'high';
-  return 'medium';
+  return recommendTier({
+    ...(c.renderer === undefined ? {} : { renderer: c.renderer }),
+    ...(c.softwareGl === undefined ? {} : { software: c.softwareGl }),
+    ...(c.maxTextureSize === undefined ? {} : { maxTextureSize: c.maxTextureSize }),
+    platform: {
+      mobile: c.mobile === true,
+      ...(c.hardwareConcurrency === undefined ? {} : { cores: c.hardwareConcurrency }),
+      ...(c.deviceMemory === undefined ? {} : { memoryGb: c.deviceMemory }),
+    },
+  }).tier;
+}
+
+/** The `tier` parameter of the page address when it is exactly `low`, `medium` or `high`, else `null` (`search` is `location.search`). */
+export function urlTier(search: string): QualityTier | null {
+  const t = new URLSearchParams(search).get('tier');
+  return t === 'low' || t === 'medium' || t === 'high' ? t : null;
 }
 
 /**
- * The tier the renderer starts in: the `tier` parameter of the page address when it is exactly `low`, `medium` or `high`, else
- * `medium` (the original options). Never derived from the device (owner 2026-10-29); `search` is `location.search`.
+ * The tier the renderer starts in when the options store holds no choice: the `tier` parameter of the page address when it is exactly
+ * `low`, `medium` or `high`, else `medium` (the original options). Never derived from the device (owner 2026-10-29).
  */
 export function startTier(search: string): QualityTier {
-  return explicitTier(search) ?? 'medium';
-}
-
-/** The `tier` parameter of the page address when it is exactly `low`, `medium` or `high`, else `null` (no override). */
-export function explicitTier(search: string): QualityTier | null {
-  const t = new URLSearchParams(search).get('tier');
-  return t === 'low' || t === 'medium' || t === 'high' ? t : null;
+  return urlTier(search) ?? 'medium';
 }
 
 function navigatorOf(env: ProbeEnv): NavLike | undefined {
@@ -160,6 +175,7 @@ export function probeCapabilities(env: ProbeEnv = {}): Capabilities {
     ...(maxVertexUniformVectors === undefined ? {} : { maxVertexUniformVectors }),
     ...(renderer === undefined ? {} : { renderer }),
     softwareGl: renderer !== undefined && SOFTWARE.test(renderer),
+    mobile: readPlatform(nav).mobile,
     fetchConcurrency: protocol === 'https:' ? 12 : 6,
     ...(env.fontsCheck
       ? { verdana: env.fontsCheck('12px Verdana') }
@@ -182,3 +198,6 @@ export function unsupportedReason(c: Capabilities): string | null {
 export function workerCount(c: Pick<Capabilities, 'hardwareConcurrency'>): number {
   return Math.min(4, Math.max(2, (c.hardwareConcurrency ?? 4) - 2));
 }
+
+/** Explicit URL tier override; retained for callers of the original options integration. */
+export const explicitTier = urlTier;

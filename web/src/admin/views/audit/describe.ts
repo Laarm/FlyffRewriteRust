@@ -1,5 +1,6 @@
 // One readable line for an audit record ("Mute character 5 for 1h 0m"), for the "My actions" list. A record of an event this does not
 // know keeps the server's summary. Pure; tested.
+import { panelById } from '../../content/registry';
 import { formatDuration } from '../dashboard/format';
 import { isRecord, num, numbers, str } from './api';
 
@@ -72,6 +73,8 @@ export function describeAction(
       return `Kick ${str(d['account']) ?? who(d)}`;
     case 'admin.guild':
       return `Guild ${str(d['action']) ?? 'change'}${num(d['guild']) === null ? '' : ` (guild ${String(num(d['guild']))})`}`;
+    case 'admin.content':
+      return `${contentPanelTitle(str(d['panel']))}: ${str(d['action']) ?? 'action'}`;
     case 'admin.config':
       return `Set ${str(d['key']) ?? 'a configuration key'}`;
     case 'admin.job':
@@ -83,4 +86,10 @@ export function describeAction(
     default:
       return withoutState(summary) || ev;
   }
+}
+
+/** The title of a content panel for the audit summary (`admin.content`, WP-ADMIN-31); an unknown id is shown as it is. */
+function contentPanelTitle(id: string | null): string {
+  if (id === null) return 'Content panel';
+  return panelById(id)?.title ?? id;
 }

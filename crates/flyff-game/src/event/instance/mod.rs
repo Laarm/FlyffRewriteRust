@@ -37,6 +37,7 @@ mod leave;
 mod progress;
 
 pub use entry::{PortalOutcome, on_portal};
+pub(crate) use leave::admin_close;
 pub use leave::{go_out, go_out_worlds, on_logout, on_party_left, on_replace, process};
 pub use progress::on_npc_killed;
 

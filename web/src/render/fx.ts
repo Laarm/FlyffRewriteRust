@@ -102,6 +102,14 @@ export interface RenderFx {
    * `Model/Texture` (`null` = the default of the room), `world` 0 = left the room, restore everything.
    */
   roomPapering?(o: { world: number; wall: string | null; floor: string | null }): void;
+  // ---- render-trails (task render-trails, WP-REND-31)
+  /**
+   * `SetMotion(.., MOP_SWDFORCE)` of a player (the sim event `SwordTrail`): the sword trails of both hands are built from the swing (`render/sfx/SwordForce.ts`). `option` is the
+   * right weapon's `GetAttrOption` word (both hands take the trail colour of its upgrade level), `loop` the motion repeats (the hold of a magic cast).
+   */
+  swordTrail?(id: ObjId, o: { hitSlow: boolean; option: number; loop: boolean }): void;
+  /** `SetMotion` without `MOP_SWDFORCE` (the sim event `SwordTrailClear`): the trails of the mover are cleared. */
+  swordTrailClear?(id: ObjId): void;
   /** Section 19.6 (requested by 45 section 8.5). */
   balloon(id: ObjId, b: { text: string; kind: 0 | 1 | 2 | 3 } | null): void;
   emoticon(id: ObjId, set: 'chat' | 'dialog', index: number): void;

@@ -1395,6 +1395,11 @@ export interface QuestClientDef {
   givers: [string, number][];
   /** `SetHeadQuest` after the remap: the quest-log tree. */
   head_quest: number;
+  /**
+   * The full rewards of a hidden quest (`rewards` stays `null` so that every older reader is unchanged); `None`
+   * for a quest that is not hidden. Additive since bundle builder version 5.
+   */
+  hidden_rewards: QuestRewards | null;
   /** The quest id. */
   id: number;
   /** `SetRemove(0)`: the player cannot cancel. */
@@ -1403,6 +1408,11 @@ export interface QuestClientDef {
   quest_type: number;
   /** `SetRepeat`. */
   repeat: boolean;
+  /**
+   * `SetEndRewardHide(1)`: the client lists placeholder reward lines until the quest is complete
+   * (`WndQuest.cpp:978-1037`, `1790-1870`). Additive since bundle builder version 5.
+   */
+  reward_hide: boolean;
   /** The rewards, `null` when hidden. */
   rewards: QuestRewards | null;
   /** The described states in ascending order. */

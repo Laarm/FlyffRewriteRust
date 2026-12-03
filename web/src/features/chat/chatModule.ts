@@ -6,7 +6,7 @@
 import { create } from '@bufbuild/protobuf';
 import type { ClientContext } from '../../app/context';
 import { AUTH_GAMEMASTER } from '../../app/hosts';
-import { visibleCommands } from '../../gen/gm';
+import { findCommand, visibleCommands } from '../../gen/gm';
 import { TID_GAME_PARTYNOTCHAT, TID_SYS_HELP } from '../../gen/defs/text';
 import { ChatReqSchema } from '../../gen/proto/flyff/v1/chat_pb';
 import type { EmotionRow } from './emotes';
@@ -18,6 +18,9 @@ import { addProbeMember } from '../common/probe';
 import { sysChat } from '../common/text';
 import { EntityKind, type EntityRecord } from '../../game/entities';
 import { localCommandsOf } from './commands';
+import { DarkvadorShout } from './darkvador';
+// ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+import { gmAuthority } from '../gm/authority';
 import {
   type ChatAction,
   COLOR_TEXT_GENERAL,
@@ -34,7 +37,9 @@ import { helpList, helpOne } from './helpCommand';
 import { type LineRoute, routeLine } from './input';
 import { type ChatStore, defineChatStore } from './store';
 import { createWordFilter, type FilterPair, type WordFilter } from './wordFilter';
-import { defineOptionsStore } from '../options';
+import { defineOptionsStore, effectiveIgnoreNpcDialogue } from '../options';
+import { helpSourceOf } from '../notice/helpData';
+import { createInstantHelpLines } from '../notice/instantHelpLines';
 import { WI_WORLD_QUIZ } from '../../gen/defs/world';
 
 /** The balloon / emoticon requests of 41's overlay (`RenderFx`), as far as the chat needs them. */
@@ -50,6 +55,8 @@ export interface ChatApi {
   /** `chat.sendMacro`: a taskbar chat shortcut (`ChatReq.shortcut = true`). */
   sendMacro(text: string): LineRoute['kind'];
   readonly store: ChatStore;
+  /** KQ-33: the Vador-set shout (frame counters per mover; the probe and the tests force a counter). */
+  readonly darkvador: DarkvadorShout;
 }
 
 const apis = new WeakMap<ClientContext, ChatApi>();
@@ -104,14 +111,14 @@ export const chatModule: FeatureModule = {
     };
 
     const env = (): DisplayEnv => {
-      const g = options.getState().game;
       return {
         texts: fc.texts,
         emotions: emotions(),
         selfName: ctx.stores.selfStore.getState().name,
         worldId: ctx.stores.worldStore.getState().worldId,
         speaker: (id) => speakerOf(ctx.entities.get(id)),
-        ignoreNpcDialogue: g.ignoreNpcDialogue,
+        // the option counts only while `features.ignore_npc_dialogue` is on (D-024, gate.ts)
+        ignoreNpcDialogue: effectiveIgnoreNpcDialogue(ctx),
       };
     };
 
@@ -147,7 +154,7 @@ export const chatModule: FeatureModule = {
     };
 
     const submit: ChatApi['submit'] = (line, opts) => {
-      const authority = ctx.stores.sessionStore.getState().authority;
+      const authority = gmAuthority(ctx);
       const lastWhisperer = store.getState().lastWhisperer;
       const route = routeLine(line, {
         maxChars: ctx.features.gameplay.chat_max_chars,
@@ -156,6 +163,8 @@ export const chatModule: FeatureModule = {
         authority: () => authority,
         hasLocal: (row) => localCommandsOf(ctx).get(row) !== undefined,
         hasLocalNamed: (name) => localCommandsOf(ctx).getNamed(name) !== undefined,
+        // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49): the browser conveniences of the `both` commands
+        convenience: (row) => localCommandsOf(ctx).getConvenience(row),
         clientFilter,
         partyNotChatTid: TID_GAME_PARTYNOTCHAT,
       });
@@ -172,12 +181,14 @@ export const chatModule: FeatureModule = {
           sysChat(fc.texts, fullUi(ctx)?.chat ?? null, route.tid);
           break;
         case 'send':
+        case 'rewrite': // a browser convenience sent another line (`/ip` of the focused player ...)
           // legacy-send: SendChat
           fc.net.send({
             case: 'chatReq',
             value: create(ChatReqSchema, { text: route.text, shortcut: opts?.shortcut === true }),
           });
           break;
+        case 'handled': // a browser convenience did it (`/ci` opened its window)
         case 'empty':
           break;
       }
@@ -189,7 +200,7 @@ export const chatModule: FeatureModule = {
       fullUi(ctx)?.chat.putString(text, null, COLOR_TEXT_GENERAL, CHATSTY.HELP);
     };
     localCommandsOf(ctx).setNamed('help', ({ args }) => {
-      const authority = ctx.stores.sessionStore.getState().authority;
+      const authority = gmAuthority(ctx);
       const arg = args[0];
       if (arg !== undefined) {
         for (const l of helpOne(arg, authority)) helpLine(l);
@@ -201,10 +212,31 @@ export const chatModule: FeatureModule = {
       helpLine(header);
       for (const l of lines) helpLine(l);
     });
+    const helpLines = createInstantHelpLines(
+      helpSourceOf(ctx),
+      () => options.getState().ui.instantHelp,
+    );
+    // ---- KQ-33, the Vador-set shout (`features.darkvador`, darkvador.ts): a mover that wears the Darkvader hat makes the local player shout
+    const darkvador = new DarkvadorShout({
+      enabled: () => ctx.features.features.darkvador,
+      forEachMover: (fn) => {
+        ctx.entities.forEach(0, fn);
+      },
+      text: (tid) => fc.texts.text(tid),
+      shout: (line) => {
+        // legacy-send: SendChat
+        submit(line);
+      },
+      rnd: () => Math.random(),
+    });
+    ctx.tickSystems.register('chat.darkvador', (due) => {
+      darkvador.step(due);
+    });
     const api: ChatApi = {
       submit,
       sendMacro: (text) => submit(text, { shortcut: true }),
       store,
+      darkvador,
     };
     apis.set(ctx, api);
 
@@ -218,9 +250,11 @@ export const chatModule: FeatureModule = {
           lastWhisperer: () => store.getState().lastWhisperer,
           inParty: () => ctx.stores.selfStore.getState().partyId !== 0,
           inGuild: () => ctx.stores.selfStore.getState().guildId !== 0,
-          isGm: () => ctx.stores.sessionStore.getState().authority >= AUTH_GAMEMASTER,
+          isGm: () => gmAuthority(ctx) >= AUTH_GAMEMASTER,
           selfName: () => ctx.stores.selfStore.getState().name,
           helpPrefix: () => fc.texts.text(TID_SYS_HELP),
+          // the instant-help lines of the lazy `help` bundle (task ui-help-gm, A5)
+          helpLines: helpLines,
         },
         actions: {
           submit: (line) => {
@@ -228,8 +262,12 @@ export const chatModule: FeatureModule = {
           },
         },
         commands: {
-          names: () =>
-            visibleCommands(ctx.stores.sessionStore.getState().authority).map((c) => c.name),
+          names: () => visibleCommands(gmAuthority(ctx)).map((c) => c.name),
+          // D-009: the aliases of the table are not list entries; a typed alias is a whole command
+          isCommandToken: (token) => {
+            const c = findCommand(token);
+            return c !== undefined && gmAuthority(ctx) >= c.minAuth;
+          },
         },
         filter: {
           setFilters: (filters, etc) => {

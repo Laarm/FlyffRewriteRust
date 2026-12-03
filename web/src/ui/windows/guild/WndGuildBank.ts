@@ -44,6 +44,7 @@ import { ItemGridPage } from '../bank/ItemGridPage';
 import { LEFT_OF_INVENTORY } from '../bank/names';
 import type { InventoryItem } from '../char/ports';
 import type { GuildBankActions, GuildBankView, ViewSource } from './ports';
+import { modelViewTrigger } from '../modelview/trigger';
 
 export interface GuildBankDeps {
   readonly view: ViewSource<GuildBankView>;
@@ -198,6 +199,8 @@ export class WndGuildBank extends WndNeuz {
 
   #delegate(): ItemGridDelegate {
     return {
+      // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): a right double click shows the item in the model viewer
+      rightDblClick: modelViewTrigger(this.env, (slot) => this.#view?.items[slot]?.itemId),
       shortcutOf: (slot) => {
         const item = this.#view?.items[slot] ?? null;
         if (!item) return null;

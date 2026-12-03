@@ -169,6 +169,65 @@ export class PaletteTexture {
     return true;
   }
 
+  // ---- render-tiers (task render-tiers, WP-REND-35): the held pose of the pose LOD appends rows behind the view's palette
+  /**
+   * Makes sure the texture holds `rows` rows (growing it when needed). A growth discards the contents: call it BEFORE the first
+   * upload of a frame with the TOTAL row count, because the palette is rebuilt in full every frame. `false` when `rows` exceed
+   * the maximum or the context is lost.
+   */
+  ensureRows(rows: number): boolean {
+    if (this.lost || rows > this.maxRows) return false;
+    if (rows > this.allocatedRows) this.allocate(rows);
+    return this.gl !== null && this.tex !== null;
+  }
+
+  /**
+   * Uploads `rows` rows of `src` (from float `srcOffset`) at texture row `rowOffset`, behind the rows `upload` wrote this frame.
+   * `append` adds to the counters of the last `upload` (the frame's `paletteBytes` count both); without it they start over (a frame
+   * whose view palette was empty). `false` and nothing uploaded when `rows` is 0, the context is lost, the source is too short or
+   * the rows lie beyond the maximum. Call `ensureRows(rowOffset + rows)` first: a growth here would discard the earlier rows.
+   */
+  uploadAt(
+    rowOffset: number,
+    src: Float32Array,
+    srcOffset: number,
+    rows: number,
+    append = true,
+  ): boolean {
+    if (rows <= 0 || this.lost || rowOffset < 0 || rowOffset + rows > this.maxRows) return false;
+    const floats = rows * FLOATS_PER_ROW;
+    if (srcOffset < 0 || srcOffset + floats > src.length) return false;
+    const t0 = typeof performance === 'undefined' ? 0 : performance.now();
+    if (rowOffset + rows > this.allocatedRows) this.allocate(rowOffset + rows);
+    const gl = this.gl;
+    if (gl === null || this.tex === null) return false;
+    this.host.state.bindTexture(GL.TEXTURE_2D, this.tex);
+    try {
+      gl.texSubImage2D(
+        GL.TEXTURE_2D,
+        0,
+        0,
+        rowOffset,
+        PALETTE_TEX_WIDTH,
+        rows,
+        GL.RGBA,
+        FLOAT,
+        src.subarray(srcOffset, srcOffset + floats),
+      );
+    } finally {
+      this.host.state.unbindTexture();
+    }
+    const ms = (typeof performance === 'undefined' ? 0 : performance.now()) - t0;
+    const before = append ? this.last : { rows: 0, bytes: 0, matrices: 0, ms: 0 };
+    this.last = {
+      rows: before.rows + rows,
+      bytes: before.bytes + rows * BYTES_PER_ROW,
+      matrices: before.matrices + rows * MATRICES_PER_ROW,
+      ms: before.ms + ms,
+    };
+    return true;
+  }
+
   /**
    * Uploads `matrixCount` tightly packed matrices (12 floats each, no row padding), padding the last row with
    * zeros. For sources that are not the render view (the bind-pose source, tests).

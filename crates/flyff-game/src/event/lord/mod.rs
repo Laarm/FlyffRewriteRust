@@ -353,6 +353,11 @@ impl LordService {
         self.skill_ticks.get(&skill).copied().unwrap_or(0)
     }
 
+    /// How many skills carry a cooldown entry (the size of the map; the soak's footprint).
+    pub fn skill_tick_count(&self) -> usize {
+        self.skill_ticks.len()
+    }
+
     /// The factors of the running lord events: `(lord_exp, lord_item)` = `(1 + sum fE, 1 + sum fI)`, summed in list order
     /// as f32 (`ILordEvent::GetEFactor()` / `GetIFactor()`).
     pub fn factors(&self) -> (f32, f32) {

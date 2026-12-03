@@ -508,7 +508,7 @@ function AccountCharacters({ characters }: { readonly characters: readonly Chara
       id: 'name',
       header: T.characters.columns.name,
       cell: (c) => (
-        <span className="adm-row">
+        <span className="adm-row adm-row--nowrap">
           <JobIcon job={c.job} size={20} />
           <strong>{c.name}</strong>
         </span>

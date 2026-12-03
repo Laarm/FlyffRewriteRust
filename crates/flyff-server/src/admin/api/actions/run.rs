@@ -23,7 +23,7 @@ use super::dto::{
     TeleportBody, TeleportLabel, UnmuteBody, UnstuckBody,
 };
 use crate::admin::caps::Cap;
-use crate::admin::dto::{CharacterEdit as WireEdit, ErrorCode, ErrorDetails, Mutation};
+use crate::admin::dto::{CharacterEdit as WireEdit, ErrorCode, ErrorDetails, Mutation, QuestOp};
 use crate::admin::error::{ApiError, ApiResult};
 use crate::admin::guard::{CONFIRM_TARGETS, ConfirmFacts, Policy, ReasonText, audit_admin, rank};
 use crate::admin::identity::{CapTable, Identity};
@@ -797,8 +797,18 @@ async fn plan<G: GameLink>(env: &Env<'_, G>, action: &str, body: Value) -> ApiRe
                     env.who.require(env.caps, Cap::ActAccounts)?;
                     edit::CharacterEdit::Rename(name.clone())
                 }
-                // the quest edits are Phase C: the request is understood, the backend is not there yet
-                WireEdit::Quest { .. } => return Err(ApiError::needs_feature("WP-ADMIN-31")),
+                // the quest edits are Phase C (WP-ADMIN-31): the six wire operations map one by one
+                WireEdit::Quest { op, quest } => edit::CharacterEdit::Quest {
+                    op: match op {
+                        QuestOp::Start => edit::QuestOp::Start,
+                        QuestOp::Complete => edit::QuestOp::Complete,
+                        QuestOp::Remove => edit::QuestOp::Remove,
+                        QuestOp::Reset => edit::QuestOp::Reset,
+                        QuestOp::RemoveCompleted => edit::QuestOp::RemoveCompleted,
+                        QuestOp::RemoveAll => edit::QuestOp::RemoveAll,
+                    },
+                    quest: *quest,
+                },
             };
             let field = game_edit.field();
             Ok(Plan {
@@ -810,8 +820,15 @@ async fn plan<G: GameLink>(env: &Env<'_, G>, action: &str, body: Value) -> ApiRe
                 targets: 1,
                 single: Some(TargetRef::Character(b.character)),
                 reason: ReasonRule::Optional,
-                // a rename cannot be undone (25 §2.5): the operator types CONFIRM
-                irreversible: matches!(b.edit, WireEdit::Rename(_)),
+                // a rename cannot be undone (25 §2.5), nor can the two bulk quest removals: the operator types CONFIRM
+                irreversible: matches!(b.edit, WireEdit::Rename(_))
+                    || matches!(
+                        b.edit,
+                        WireEdit::Quest {
+                            op: QuestOp::RemoveAll | QuestOp::RemoveCompleted,
+                            ..
+                        }
+                    ),
                 confirm_name: None,
                 audit: json!({"field": field, "edit": b.edit}),
                 game_audited: false,

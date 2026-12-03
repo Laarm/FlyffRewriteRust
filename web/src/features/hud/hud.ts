@@ -60,9 +60,9 @@ export class HudState {
   }
 
   /** `AddCaption`; the extent is measured in the caption font of the current viewport. */
-  caption(text: string, small: boolean, nowMs: number): void {
+  caption(text: string, small: boolean, nowMs: number, color?: number): void {
     const size = this.measure(text, this.captionPx(small));
-    this.captions.add(text, small, size, nowMs);
+    this.captions.add(text, small, size, nowMs, color);
     this.#bump();
   }
 

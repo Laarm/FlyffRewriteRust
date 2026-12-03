@@ -68,6 +68,7 @@ pub mod queries;
 pub mod quiz_import;
 pub mod reader;
 pub mod repo;
+pub mod selftest;
 pub mod startup;
 
 pub use admin::{

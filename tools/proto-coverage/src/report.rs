@@ -422,5 +422,26 @@ fn c9_section(s: &mut String, c: &c9::Summary) {
     for (m, names) in &c.due {
         let _ = writeln!(s, "  * {m}: {}", names.join(", "));
     }
+    let _ = writeln!(s, "* waived (not due): {}", c.waived.len());
     let _ = writeln!(s);
+    if !c.waived.is_empty() {
+        let _ = writeln!(s, "### Waived send functions\n");
+        let _ = writeln!(
+            s,
+            "`todo` rows the client never sends on purpose (`proto/legacy/ui_send_waivers.csv`, ADR-024 \"Waived send functions\"); they are not due.\n"
+        );
+        let _ = writeln!(s, "| send function | milestone | reason | ref |");
+        let _ = writeln!(s, "|---|---|---|---|");
+        for w in &c.waived {
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {} |",
+                w.send_fn,
+                w.milestone,
+                w.reason.replace('|', "\\|"),
+                w.ref_id.replace('|', "\\|")
+            );
+        }
+        let _ = writeln!(s);
+    }
 }

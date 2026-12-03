@@ -1,7 +1,8 @@
 //! Grants of the console (Plan/25 §5.3, §5.6, §11.10; **WP-ADMIN-20**): the validation context, the conversions
-//! between the wire DTOs and the game's types, the grant pipeline of `POST /admin/api/grants/v2`, and
-//! [`insert`], the one function that writes a `pending_grants` row (shared by `POST /admin/api/grants`, the console
-//! word `grant` and grants v2 in Pending mode).
+//! between the wire DTOs and the game's types, the grant pipeline of `POST /admin/api/grants/v2`, [`simple`], the one
+//! validation of a plain grant (an item stack or penya: `POST /admin/api/grants`, the console word `grant` and
+//! `flyff grant`, 23 §8.7), and [`insert`], the one function that writes a `pending_grants` row (shared by those
+//! three and by grants v2 in Pending mode).
 //!
 //! **The pipeline** ([`run`]):
 //! 1. validate every item line with the game's own rules (`flyff_game::admin::actions::grants::validate`; the game
@@ -23,6 +24,7 @@ use super::guard::{ConfirmFacts, ReasonText, audit_admin, rank};
 use super::identity::Identity;
 use super::ops::AdminOps;
 use super::players as pl;
+use flyff_common::config::RulesConfig;
 use flyff_common::gm::Authority;
 use flyff_common::{CharacterId, UnixTime};
 use flyff_data::GameData;
@@ -62,8 +64,18 @@ pub struct ValidateCx {
 impl ValidateCx {
     /// The context of a running server.
     pub fn of(ops: &AdminOps) -> ValidateCx {
-        let data = Arc::clone(&ops.http.assets.data);
-        let cfg = ItemConfig::from_rules(&ops.current.lock().rules());
+        let rules = ops.current.lock().rules();
+        ValidateCx::with(
+            Arc::clone(&ops.http.assets.data),
+            &rules,
+            ops.admin.clock.unix(),
+        )
+    }
+
+    /// The context over loaded `data` and the item switches of `rules` (the server's own and `flyff grant --item`
+    /// without a running server, 23 §8.7: one validation for every caller).
+    pub fn with(data: Arc<GameData>, rules: &RulesConfig, now: UnixTime) -> ValidateCx {
+        let cfg = ItemConfig::from_rules(rules);
         let tables = UpgradeTables::from_data(
             data.lua.item_upgrade.as_ref(),
             &data.accessory,
@@ -73,7 +85,7 @@ impl ValidateCx {
             data,
             cfg,
             tables,
-            now: ops.admin.clock.unix(),
+            now,
         }
     }
 
@@ -278,8 +290,101 @@ pub struct NewGrant {
     pub note: String,
 }
 
+// ---- the plain grant (23 §8.7, task gm-routes) ----------------------------------------------------------------------------
+
+/// The longest note of a plain grant, in characters (the column `pending_grants.note` has no limit and the note ends in
+/// the grant list of the console).
+pub const NOTE_MAX: usize = 255;
+
+/// What a plain grant gives: one item stack or penya (never both).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Simple {
+    /// `count` of the item `item_id`.
+    Item {
+        /// The item id.
+        item_id: u32,
+        /// The count (the real bound is the stack size of the item, checked with the item).
+        count: u32,
+    },
+    /// Penya.
+    Gold(i64),
+}
+
+/// The spec of a plain item grant: no upgrade, no element, no options; the stack of `count`.
+pub fn plain_spec(item_id: u32, count: u16) -> ItemSpec {
+    ItemSpec {
+        item_id,
+        count,
+        upgrade: 0,
+        element: None,
+        element_level: 0,
+        random_options: Vec::new(),
+        safe: false,
+        piercing: Vec::new(),
+        ultimate_gems: Vec::new(),
+        vis: Vec::new(),
+        pet: None,
+        charged: false,
+        keep_until: KeepUntil::Item,
+        bound: None,
+        text: None,
+        guild_id: None,
+    }
+}
+
+fn issue_text(issues: &[ItemIssue]) -> String {
+    issues
+        .iter()
+        .map(|i| format!("{}: {}", i.field, i.message))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// The grant row of a plain request: the ONE validation of `POST /admin/api/grants`, the console word `grant` and
+/// `flyff grant` (23 §8.7). `count` is converted to the `u16` of the item record (above 65535 it is `400 count`); the
+/// real bound, 1 up to the stack size of the item, is the item validation's (`400 item_id` with the text `count: ...`);
+/// penya is `1..=2147483647`; the note has at most [`NOTE_MAX`] characters (`400 note`).
+pub fn simple(
+    cx: &ValidateCx,
+    character: CharacterId,
+    what: Simple,
+    source: &str,
+    note: &str,
+) -> ApiResult<NewGrant> {
+    if note.chars().count() > NOTE_MAX {
+        return Err(ApiError::invalid(
+            "note",
+            format!("the note is at most {NOTE_MAX} characters"),
+        ));
+    }
+    let (item, gold) = match what {
+        Simple::Item { item_id, count } => {
+            let count = u16::try_from(count)
+                .map_err(|_| ApiError::invalid("count", "the count is 1..=9999"))?;
+            let record = cx
+                .record(&plain_spec(item_id, count))
+                .map_err(|issues| ApiError::invalid("item_id", issue_text(&issues)))?;
+            (Some(record), 0)
+        }
+        Simple::Gold(g) => {
+            if !(1..=2_147_483_647).contains(&g) {
+                return Err(ApiError::invalid("gold", "the penya is 1..=2147483647"));
+            }
+            (None, g)
+        }
+    };
+    Ok(NewGrant {
+        character,
+        item,
+        gold,
+        source: source.to_owned(),
+        note: note.to_owned(),
+    })
+}
+
 /// Inserts one `pending_grants` row and returns its id (Plan/23 §8.3 `admin::grants::insert`, 25 §5.3). The row is
-/// delivered at the next enter-world and by the poll once WP-ECON-09 installs the delivery.
+/// delivered at the next enter-world and, while the character is online, by the grant poll (P12, PL-055,
+/// `gameplay.grant_poll_s`).
 pub async fn insert(persist: &PersistHandle, now: UnixTime, grant: NewGrant) -> ApiResult<i64> {
     let rows = insert_many(persist, now, vec![grant]).await?;
     rows.into_iter()
@@ -861,8 +966,21 @@ fn item_by_token(data: &GameData, token: &str) -> Option<u32> {
         .min()
 }
 
+/// The line the console prints for a queued grant: the poll interval tells the operator when an online character
+/// gets it (`poll_s` = `gameplay.grant_poll_s`, `0` = the poll is off).
+fn queued_line(id: i64, what: &str, name: &str, poll_s: u32) -> String {
+    if poll_s == 0 {
+        format!("grant {id}: {what} for {name} (queued: delivered at the next login)")
+    } else {
+        format!(
+            "grant {id}: {what} for {name} (queued: delivered within {poll_s} s while the character is online, else at the next login)"
+        )
+    }
+}
+
 /// The console word (Plan/23 §8.7): `grant <character> (item <itemId|"name"> [count] | gold <n>) [note...]` inserts
-/// a `pending_grants` row with `source = "console"`; the answer is the line the console prints.
+/// a `pending_grants` row with `source = "console"` (through [`simple`], like the route and `flyff grant`); the answer
+/// is the line the console prints. The console is the operator: there is no rank protection here.
 pub async fn console(ops: &AdminOps, tail: &str) -> Result<String, String> {
     const USAGE: &str = "grant <character> (item <itemId|\"name\"> [count] | gold <n>) [note...]";
     let w = words(tail);
@@ -890,86 +1008,40 @@ pub async fn console(ops: &AdminOps, tail: &str) -> Result<String, String> {
         return Err(format!("{} is not a playable character", target.name));
     }
     let cx = ValidateCx::of(ops);
-    let (item, gold, note_from): (Option<(u32, u16)>, i64, usize) =
-        match kind.to_ascii_lowercase().as_str() {
-            "gold" => {
-                let n = w
-                    .get(2)
-                    .and_then(|t| t.parse::<i64>().ok())
-                    .ok_or_else(|| format!("usage: {USAGE}"))?;
-                (None, n, 3)
-            }
-            "item" => {
-                let token = w.get(2).ok_or_else(|| format!("usage: {USAGE}"))?;
-                let id = item_by_token(&cx.data, token)
-                    .ok_or_else(|| format!("no item called {token}"))?;
-                let (count, next) = match w.get(3).and_then(|t| t.parse::<u16>().ok()) {
-                    Some(n) => (n, 4),
-                    None => (1, 3),
-                };
-                (Some((id, count)), 0, next)
-            }
-            _ => return Err(format!("usage: {USAGE}")),
-        };
-    let note = w.get(note_from..).map(|r| r.join(" ")).unwrap_or_default();
-    let record = match item {
-        Some((id, count)) => {
-            let spec = ItemSpec {
-                item_id: id,
-                count,
-                upgrade: 0,
-                element: None,
-                element_level: 0,
-                random_options: Vec::new(),
-                safe: false,
-                piercing: Vec::new(),
-                ultimate_gems: Vec::new(),
-                vis: Vec::new(),
-                pet: None,
-                charged: false,
-                keep_until: KeepUntil::Item,
-                bound: None,
-                text: None,
-                guild_id: None,
+    let (what, note_from) = match kind.to_ascii_lowercase().as_str() {
+        "gold" => {
+            let n = w
+                .get(2)
+                .and_then(|t| t.parse::<i64>().ok())
+                .ok_or_else(|| format!("usage: {USAGE}"))?;
+            (Simple::Gold(n), 3)
+        }
+        "item" => {
+            let token = w.get(2).ok_or_else(|| format!("usage: {USAGE}"))?;
+            let item_id =
+                item_by_token(&cx.data, token).ok_or_else(|| format!("no item called {token}"))?;
+            // `simple` reports a count above the `u16` of the record instead of the note swallowing it
+            let (count, next) = match w.get(3).and_then(|t| t.parse::<u32>().ok()) {
+                Some(n) => (n, 4),
+                None => (1, 3),
             };
-            Some(cx.record(&spec).map_err(|issues| {
-                issues
-                    .iter()
-                    .map(|i| format!("{}: {}", i.field, i.message))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })?)
+            (Simple::Item { item_id, count }, next)
         }
-        None => {
-            if !(1..=2_147_483_647).contains(&gold) {
-                return Err("the penya is 1..=2147483647".to_owned());
-            }
-            None
-        }
+        _ => return Err(format!("usage: {USAGE}")),
     };
-    let what = match &record {
+    let note = w.get(note_from..).map(|r| r.join(" ")).unwrap_or_default();
+    let row = simple(&cx, target.character_id, what, "console", &note).map_err(|e| e.message)?;
+    let what_text = match &row.item {
         Some(r) => format!(
             "{} x {}",
             r.count,
             cx.data.item(r.item_id).map_or("?", |p| p.name.as_str())
         ),
-        None => format!("{gold} penya"),
+        None => format!("{} penya", row.gold),
     };
-    let id = insert(
-        &ops.persist,
-        ops.admin.clock.unix(),
-        NewGrant {
-            character: target.character_id,
-            item: record,
-            gold,
-            source: "console".to_owned(),
-            note,
-        },
-    )
-    .await
-    .map_err(|e| e.message)?;
-    Ok(format!(
-        "grant {id}: {what} for {} (delivered at the next login)",
-        target.name
-    ))
+    let poll_s = ops.current.lock().rules().gameplay.grant_poll_s;
+    let id = insert(&ops.persist, ops.admin.clock.unix(), row)
+        .await
+        .map_err(|e| e.message)?;
+    Ok(queued_line(id, &what_text, &target.name, poll_s))
 }

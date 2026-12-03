@@ -25,12 +25,20 @@ import { TeleporterSchema } from '../../gen/proto/flyff/v1/npc_pb';
 import type { InputInstance } from '../../input/input';
 import type { ClientRegion } from '../../gen/bundles';
 import { ddsToPixelImage } from '../../ui/skin/ddsImage';
-import type { NavigatorActions, NavigatorPorts, ViewSource } from '../../ui/windows/nav/ports';
+import type {
+  NavigatorActions,
+  NavigatorPorts,
+  ViewSource,
+  WorldMapSprite,
+} from '../../ui/windows/nav/ports';
 import { Prio } from '../../workers/priority';
 import { chatOf } from '../chat/chatModule';
 import { type FeatureContext, type FeatureModule, fullUi } from '../common/module';
 import { addProbeMember } from '../common/probe';
 import { sysChat } from '../common/text';
+import { eventOf } from '../events/api';
+import { EVENT_RAINBOW_RACE } from '../events/rainbow/menu';
+import { initialRainbow } from '../events/rainbow/state';
 import { menuOf } from '../npc/menuModule';
 import { partyOf } from '../party/partyModule';
 import { type ContinentPoly } from './continent';
@@ -38,6 +46,7 @@ import { type NavEnv } from './dots';
 import { gmTeleportTarget, viewToWorld, type ViewSize } from './geometry';
 import { DestinationState } from './destination';
 import { NavigatorModel } from './model';
+import { markersShown, raceClock } from './mapInfo';
 import { paintScene } from './paint';
 import {
   AUTH_GAMEMASTER,
@@ -62,7 +71,10 @@ import {
 } from './scene';
 import { NavSprites } from './sprites';
 import { MinimapTiles, type TilePixels } from './tiles';
-import { WorldMapController } from './worldMapController';
+import { WorldMapController, type WorldMapTip } from './worldMapController';
+
+/** `CWndWorld::m_texAttrIcon`: the element icons of the monster tooltip of the world map (the same atlas as the TELE16 boss panel). */
+const ELEMENT_ATLAS = 'icon/icon_monelemantkind.inc';
 
 /** The public face of the navigator feature of a context. */
 export interface NavigatorFeature {
@@ -230,9 +242,17 @@ function registerNavigator(fc: FeatureContext): NavigatorFeature {
       focus,
       marks: marks(now),
       destination: destination.get(),
+      raceClock: raceClockText(),
       nowMs: now,
     };
   };
+
+  /** The remaining race time for the corner of the minimap (`CWndNavigator::OnDraw`): only while the race runs for this character and the flag is on. */
+  function raceClockText(): string | null {
+    const rainbow = eventOf(ctx)?.store.getState().rainbow;
+    if (rainbow?.endMs === undefined || !rainbowActive()) return null;
+    return raceClock(rainbow.endMs, ctx.now());
+  }
 
   let last: NavScene | null = null;
 
@@ -364,6 +384,13 @@ function registerNavigator(fc: FeatureContext): NavigatorFeature {
 
   // ---- the world map ----------------------------------------------------------------------------------------------------------------
 
+  /** The cut of sprite `frame` of an atlas of the `ui-atlases` bundle (the `serialize` sprites carry `x, y, w, h`); `null` for a missing atlas or sprite. */
+  function atlasSprite(atlas: string, frame: number): WorldMapSprite | null {
+    const dto = ctx.data?.bundle('ui-atlases')?.atlases[atlas];
+    const s = dto?.sprites[frame];
+    return dto && s ? { path: dto.texture, x: s.x, y: s.y, w: s.w, h: s.h } : null;
+  }
+
   const worldMap = new WorldMapController({
     maps: () => ctx.data?.bundle('worlds')?.world_maps ?? [],
     polys,
@@ -395,11 +422,7 @@ function registerNavigator(fc: FeatureContext): NavigatorFeature {
       }
       return out;
     },
-    buttonSprite: (frame) => {
-      const dto = ctx.bundles.get('ui-atlases')?.atlases['theme/texmapbutton.inc'];
-      const s = dto?.sprites[frame];
-      return dto && s ? { path: dto.texture, x: s.x, y: s.y, w: s.w, h: s.h } : null;
-    },
+    buttonSprite: (frame) => atlasSprite('theme/texmapbutton.inc', frame),
     sendTeleporter: (key, index) => {
       // legacy-send: SendTeleporterReq
       ctx.net.sender.send({
@@ -415,11 +438,82 @@ function registerNavigator(fc: FeatureContext): NavigatorFeature {
     },
     now: () => ctx.now(),
     destination: () => destination.get(),
+    // ---- the monster information, the rainbow markers and the hover (task worldmap-overlay, WP-CFEAT-48)
+    monsters: () => ctx.data?.bundle('worlds')?.map_monsters ?? [],
+    rainbowMarkers: () => ctx.data?.bundle('worlds')?.rainbow_markers ?? [],
+    rainbowActive,
+    atlasSprite,
+    pointer: () => {
+      // the mouse of the input core: `inside` is false over a window (or a claimed event), so a window above the map never hovers an icon below it
+      const mouse = (ctx.input as Partial<InputInstance>).core?.mouse;
+      if (!mouse?.inside) return null;
+      const scale = fullUi(ctx)?.scaler.scale ?? 1;
+      return { x: mouse.pos.x / scale, y: mouse.pos.y / scale };
+    },
+    showTip: (tip) => {
+      showWorldMapTip(tip);
+    },
+    lookups: {
+      text: (tid) => text(tid),
+      mover: (id) => ctx.data?.mover(id),
+      item: (id) => ctx.data?.item(id),
+    },
   });
+
+  /** The race runs for this character and the flag is on: the markers show (`mapInfo.markersShown`). */
+  function rainbowActive(): boolean {
+    const ev = eventOf(ctx);
+    return markersShown(
+      ev?.store.getState().rainbow ?? initialRainbow(),
+      ev?.isEventOn(EVENT_RAINBOW_RACE) === true,
+    );
+  }
+
+  /**
+   * The monster tooltip through the shared `TooltipService`. `put` is not idempotent (it builds a new view on every call), so the controller's per-poll call is
+   * de-duplicated here: the same icon and text while our tooltip is still shown does nothing, a press that cancelled it makes `current()` null and the next poll puts it again.
+   * `null` cancels only OUR tooltip, never an item tooltip.
+   */
+  let tipKey = '';
+  function showWorldMapTip(tip: WorldMapTip | null): void {
+    const tooltip = fullUi(ctx)?.tooltip;
+    if (!tooltip) return;
+    const mine = tooltip.current()?.owner === worldMap;
+    if (!tip) {
+      if (mine) tooltip.cancel();
+      tipKey = '';
+      return;
+    }
+    const key = JSON.stringify([tip.rect, tip.runs, tip.badges]);
+    if (mine && key === tipKey) return;
+    tipKey = key;
+    // the element icon right of each monster that has one (`m_texAttrIcon`, frame `eElementType - 1`); a missing atlas leaves the tooltip without them
+    const badges = tip.badges.flatMap((b) => {
+      const s = atlasSprite(ELEMENT_ATLAS, b.element - 1);
+      return s ? [{ line: b.line, path: s.path, cut: { x: s.x, y: s.y, w: s.w, h: s.h } }] : [];
+    });
+    tooltip.put(
+      worldMap,
+      tip.runs.map((r) => ({
+        text: r.text,
+        color: r.color,
+        bold: false,
+        underline: false,
+        strike: false,
+      })),
+      tip.rect,
+      0,
+      { badges },
+    );
+  }
 
   // 10 Hz while the overlay is shown: the arrows move
   ctx.publisher.register('worldmap', 10, () => {
     worldMap.refresh();
+  });
+  // once per loop iteration: the pointer over the overlay (the teleporter icon, the button frames and the monster tooltip follow it); an early return while closed
+  ctx.tickSystems.register('worldmap.hover', () => {
+    worldMap.pollPointer();
   });
 
   // the input layer: Esc closes, a click on the 3-D view is routed to the overlay (UI pixels = CSS pixels / the UI scale)
@@ -568,6 +662,12 @@ function registerNavigator(fc: FeatureContext): NavigatorFeature {
     shown: worldMap.shown,
     mapNo: worldMap.mapNo,
     teleporter: worldMap.teleporterMode,
+    monsterInfo: worldMap.monsterInfo,
+    destinationMode: worldMap.destinationMode,
+    /** The monster tooltip that is shown (the runs), `null` for none. */
+    tip: worldMap.tip
+      ? { runs: worldMap.tip.map((r) => ({ text: r.text, color: r.color })) }
+      : null,
     log: [...worldMap.log],
     view: worldMap.view(),
   }));
@@ -580,14 +680,28 @@ function registerNavigator(fc: FeatureContext): NavigatorFeature {
       x: Math.round(((r.l + r.r) / 2) * scale),
       y: Math.round(((r.t + r.b) / 2) * scale),
     });
+    // the CSS pixel rect of a button (a window above the overlay may cover its centre: the spec clicks on a visible strip)
+    const rect = (r: { l: number; t: number; r: number; b: number }) => ({
+      l: Math.round(r.l * scale),
+      t: Math.round(r.t * scale),
+      w: Math.round((r.r - r.l) * scale),
+      h: Math.round((r.b - r.t) * scale),
+    });
     return {
       icons: v.icons.map((i) => ({
         index: i.index,
         ...c({ l: i.x, t: i.y, r: i.x + i.w, b: i.y + i.h }),
       })),
-      buttons: v.buttons.map((b, index) => ({ index, ...c(b.rect) })),
+      buttons: v.buttons.map((b, index) => ({ index, ...c(b.rect), ...rect(b.rect) })),
+      monsters: (v.monsters ?? []).map((m) => ({ index: m.index, ...c(m.rect) })),
       box: v.box,
     };
+  });
+  // the quest-line path of the destination mode (`goalClick`: `destination.set` + `worldMap.openDestination()`); the shipped data has no quests, so the browser has no other way
+  addProbeMember(ctx, 'worldMapDestination', (x: number, z: number) => {
+    destination.set(x, z);
+    const opened = worldMap.openDestination();
+    return { opened, mapNo: worldMap.mapNo };
   });
   addProbeMember(ctx, 'worldMapTeleporter', (key: string) => {
     const row = ctx.data?.npc(key);

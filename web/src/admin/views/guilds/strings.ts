@@ -41,7 +41,11 @@ export const G = {
       house: 'House',
       created: 'Created',
     },
-    house: '-',
+    house: {
+      none: '-',
+      expired: 'expired',
+      until: (date: string): string => `expires ${date}`,
+    },
     noWar: '-',
     sort: {
       name: 'name',
@@ -51,6 +55,21 @@ export const G = {
       pxp: 'pxp',
       created: 'created',
     },
+  },
+  house: {
+    none: 'This guild owns no house.',
+    upkeep: 'Upkeep until',
+    expired: 'expired',
+    daysLeft: 'Days left',
+    days: (d: number): string => `${String(d)} d`,
+    furniture: 'Furniture',
+    furnitureText: (listed: number, installed: number): string =>
+      `${String(listed)} listed, ${String(installed)} installed`,
+    nextExpiry: 'Next furniture expiry',
+    room: 'House room',
+    roomText: (inside: number): string => `open, ${String(inside)} inside`,
+    roomClosed: 'closed',
+    panelLink: 'Open the Housing panel',
   },
   drawer: {
     notFound: (id: string): string => `Guild ${id} does not exist (any more).`,
@@ -65,7 +84,6 @@ export const G = {
       house: 'House',
       history: 'History',
     },
-    houseWp: 'WP-ADMIN-31',
     level: 'Level',
     members: 'Members',
     gold: 'Penya',

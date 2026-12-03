@@ -216,6 +216,29 @@ fn report_data(out: &mut Out, d: &LoadedData, opts: &CheckOptions) {
         "vfs:       {} files, {} from overrides/ ({} ms)",
         r.vfs_files, r.override_files, r.vfs_ms
     ));
+    // WP-WEB-23: `assets.fingerprint_mode = "content"` hashed (or reused) the bytes of every file before the load
+    if let Some(st) = &r.stamp {
+        out.say(format!(
+            "stamp:     content hashes: {} files, {} hashed ({:.1} MiB), {} reused from the memo, {} unreadable ({} ms)",
+            st.files,
+            st.hashed,
+            st.bytes_hashed as f64 / 1_048_576.0,
+            st.reused,
+            st.unreadable,
+            st.ms
+        ));
+        out.put(
+            "stamp",
+            json!({
+                "files": st.files,
+                "hashed": st.hashed,
+                "reused": st.reused,
+                "unreadable": st.unreadable,
+                "bytes_hashed": st.bytes_hashed,
+                "ms": st.ms,
+            }),
+        );
+    }
     if r.override_files > 0 {
         let names: Vec<String> = d
             .vfs
@@ -423,17 +446,19 @@ fn report_cache(
                 }
                 if let Some(c) = &derived.collision {
                     let t = c.total_stats();
+                    // ---- measure-client (task measure-client, WP-SIM-27): the memory the collision set holds, reported (never a gate)
                     out.say(format!(
-                        "  collision: {} world folders, {} lands loaded of {}, {} instances, {} meshes",
+                        "  collision: {} world folders, {} lands loaded of {}, {} instances, {} meshes, {:.1} MB in memory",
                         c.stats().len(),
                         t.loaded,
                         t.lands,
                         t.instances,
-                        t.meshes
+                        t.meshes,
+                        t.memory_bytes() as f64 / 1e6
                     ));
                     summary.insert(
                         "collision".to_owned(),
-                        json!({"folders": c.stats().len(), "lands": t.lands, "loaded": t.loaded, "instances": t.instances}),
+                        json!({"folders": c.stats().len(), "lands": t.lands, "loaded": t.loaded, "instances": t.instances, "memory_bytes": t.memory_bytes()}),
                     );
                 }
             }

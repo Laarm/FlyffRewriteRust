@@ -22,7 +22,7 @@ import { RANK_NORMAL } from '../../gen/defs/attribute';
 import { AII_EGG, AII_NONE, AII_PET } from '../../gen/defs/neuz';
 import type { MoverVisualState } from '../../game/entities';
 import { Prio } from '../../workers/priority';
-import type { RenderOptions } from '../quality';
+import { POSE_LOD_DISTANCE_M, type RenderOptions } from '../quality';
 import type { EntityViewRecord, FrameInput } from '../types';
 import type { MoverInstancer } from './MoverInstancer';
 import { lodFor, MoverVisual, type ModelProvider, type VisualHost } from './MoverVisual';
@@ -90,6 +90,12 @@ export interface MoverBatcherDeps {
   readonly onAppearanceChanged?: (id: number) => void;
   /** The sim side of rides and wings (decor entries, wing clips, WP-REND-25). */
   readonly rides?: RideAssets;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /**
+   * The EFFECTIVE shadow option: 2 = blob shadows (no mover casts), 0 / 1 = the projected shadow map. Default: `options().shadow`. The renderer
+   * answers 2 while the shadow map cannot be created.
+   */
+  readonly shadowOption?: () => 0 | 1 | 2;
 }
 
 /** One mover of the batcher (the record of the last frame it was visited). */
@@ -137,6 +143,11 @@ export interface MoverEntry {
    */
   lastWanted: number;
   seen: number;
+  // ---- render-tiers (task render-tiers, WP-REND-35): the pose LOD
+  /** What the rules wanted last frame, before the pose LOD alternated it (`simVisible` is what was sent; the grace test uses this). */
+  poseWanted: boolean;
+  /** The pose source holds this mover's pose (a far mover under `poseLod`). */
+  holding: boolean;
 }
 
 /** Counters of the last `update` (probe `render.movers`). */
@@ -196,6 +207,8 @@ export class MoverBatcher {
   /** The decor area of the frame's render view: the bone palette of the wings and the node matrices of animated rides. */
   private readonly rideView = new DecorView();
   private frameNo = 0;
+  // ---- render-tiers (WP-REND-35)
+  private optionsNow: { objectDetail: 0 | 1 | 2; poseLod: boolean } | null = null;
   private selfId = 0;
   private highlight = 0;
   private readonly rand: () => number;
@@ -251,6 +264,9 @@ export class MoverBatcher {
       return;
     }
     const opts = this.d.options();
+    // ---- render-tiers (WP-REND-35): the options of this frame, for the probe `render.quality().applied`
+    this.optionsNow = { objectDetail: opts.objectDetail, poseLod: opts.poseLod };
+    const shadow = this.d.shadowOption?.() ?? opts.shadow;
     const self = entities.self?.();
     this.selfId = self?.objId ?? 0;
     const viewerAuthority = self?.visual?.authorization ?? 0;
@@ -272,6 +288,7 @@ export class MoverBatcher {
         viewerAuthority,
         opts,
         nowMs,
+        shadow,
       });
     });
     // entities that are gone; a visual inside the pose window stays (the server removes what leaves it)
@@ -300,6 +317,8 @@ export class MoverBatcher {
       viewerAuthority: number;
       opts: RenderOptions;
       nowMs: number;
+      /** The effective shadow option of the frame. */
+      shadow: 0 | 1 | 2;
     },
   ): void {
     const id = rec.objId;
@@ -384,8 +403,9 @@ export class MoverBatcher {
         }
         if (inView || near || ahead) e.lastWanted = f.nowMs;
         // ... and ends a second after the mover left all three, so panning across an edge does not toggle SET_VISIBLE
+        // ---- render-tiers: `poseWanted` instead of `simVisible` (the pose LOD alternates what is sent, the rules do not)
         wantPose =
-          inView || near || ahead || (e.simVisible && f.nowMs - e.lastWanted <= VISIBLE_GRACE_MS);
+          inView || near || ahead || (e.poseWanted && f.nowMs - e.lastWanted <= VISIBLE_GRACE_MS);
         wantDraw = inView;
         if (!inView) e.verdict = 'culled';
       }
@@ -405,7 +425,24 @@ export class MoverBatcher {
     const attach = visual?.currentPlan
       ? wantsAttach(visual.currentPlan.elements, vis.rideItem, vis.moverIndex)
       : false;
-    this.syncSim(e, wantPose, wantPose && attach);
+    // ---- render-tiers (WP-REND-35): the pose LOD. A far mover under `poseLod` is posed on every second frame only; the pose source holds
+    // its last pose for the frame in between, so it is drawn on both. The hold must exist (a posed copy was seen) before a frame is skipped.
+    const pose = this.d.pose;
+    const lodPose =
+      f.opts.poseLod &&
+      wantPose &&
+      !isActive &&
+      id !== this.highlight &&
+      e.dist > POSE_LOD_DISTANCE_M &&
+      pose.setHold !== undefined &&
+      pose.holds !== undefined;
+    if (lodPose !== e.holding) {
+      pose.setHold?.(id, lodPose);
+      e.holding = lodPose;
+    }
+    const send = lodPose && pose.holds?.(id) === true ? ((frameNo + id) & 1) === 0 : wantPose;
+    e.poseWanted = wantPose;
+    this.syncSim(e, send, send && attach);
     if (!wantDraw || !visual) {
       if (visual) visual.root.visible = false;
       this.count(st, e.verdict);
@@ -413,6 +450,8 @@ export class MoverBatcher {
     }
     // draw
     this.adjustWorld(e, vis, visual, fr);
+    // ---- render-env (doc 41 §13.2): a decorated mover whose model row has `shadow` casts into the shadow map (not with option 2)
+    visual.setCaster(e.decorated && visual.currentPlan?.shadow === true && f.shadow !== 2);
     if (visual.complete && e.completeAt === 0) e.completeAt = f.nowMs;
     // the highlighted mover is drawn on its own: its additive twins repeat exactly the draw of its meshes (equal depth, LEQUAL)
     const instancer = id !== this.highlight ? this.d.instancer : undefined;
@@ -486,6 +525,8 @@ export class MoverBatcher {
       inWindow: false,
       lastWanted: 0,
       seen: 0,
+      poseWanted: false,
+      holding: false,
     };
   }
 
@@ -552,6 +593,7 @@ export class MoverBatcher {
   }
 
   private release(e: MoverEntry): void {
+    this.unhold(e);
     if (!e.visual) return;
     e.visual.dispose();
     e.visual = null;
@@ -561,9 +603,17 @@ export class MoverBatcher {
     this.stats.disposed++;
   }
 
+  // ---- render-tiers: a mover that leaves the batcher gives its held pose back
+  private unhold(e: MoverEntry): void {
+    if (!e.holding) return;
+    e.holding = false;
+    this.d.pose.setHold?.(e.id, false);
+  }
+
   /** The entity is gone: its visual goes (the sim removes the mover with `REMOVE_MOVER`). */
   private drop(e: MoverEntry): void {
     this.release(e);
+    this.unhold(e);
     this.entries.delete(e.id);
   }
 
@@ -611,6 +661,11 @@ export class MoverBatcher {
 
   get highlighted(): number {
     return this.highlight;
+  }
+
+  /** `objectDetail` and `poseLod` as the last frame read them (`null` before the first): the probe `render.quality().applied`. */
+  get appliedOptions(): { readonly objectDetail: 0 | 1 | 2; readonly poseLod: boolean } | null {
+    return this.optionsNow;
   }
 
   /** Counts the drawn frames (a cache key for the per-frame lists of the pick support). */
@@ -668,6 +723,8 @@ export class MoverBatcher {
       drawn: e.drawn,
       verdict: e.verdict,
       simVisible: e.simVisible,
+      // ---- render-tiers: the pose LOD holds this mover's pose (a far mover under `poseLod`)
+      held: e.holding,
       lod: e.visual?.lodGroup ?? -1,
       complete: e.visual?.complete ?? false,
       // the part slots of the visual that are resident (merged ones included): server specs assert the world mover's parts
@@ -706,6 +763,7 @@ export class MoverBatcher {
   /** Forgets every mover (a world change or leaving the world): the sim state of the old world is gone too. */
   reset(): void {
     for (const e of [...this.entries.values()]) this.drop(e);
+    this.d.pose.clearHolds?.();
     this.drawnList.length = 0;
     this.highlight = 0;
     this.stats.drawn = 0;

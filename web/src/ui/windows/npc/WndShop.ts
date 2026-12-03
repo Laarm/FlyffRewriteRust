@@ -30,6 +30,7 @@ import type { WndBase } from '../../wnd/WndBase';
 import { WndNeuz } from '../../wnd/WndNeuz';
 import { CodePage } from '../char/CodePage';
 import type { ShopActions, ShopCell, ShopTabView, ShopView, ViewSource } from './ports';
+import { modelViewTrigger } from '../modelview/trigger';
 
 /** `m_wndItemCtrl[i].Create(WLVS_ICON, .., pTabCtrl, i + 10)`: the window id of the grid of tab `i`. */
 export const WIDC_TAB_GRID = 10;
@@ -197,6 +198,8 @@ export class WndShop extends WndNeuz {
         const cell = p?.shown[slot];
         if (p && cell) this.#deps.actions.buy({ tab: p.tabIndex, cell });
       },
+      // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): a right double click shows the item in the model viewer
+      rightDblClick: modelViewTrigger(this.env, (slot) => page()?.shown[slot]?.itemId),
       hover: itemHover({
         tooltip: this.#deps.tooltip,
         owner: this,

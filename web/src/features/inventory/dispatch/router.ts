@@ -547,7 +547,15 @@ export class ItemRouter {
         e.windows.petMiracle(cur);
         return 'window';
       case II_SYS_SYS_SCR_PET_TAMER_MISTAKE:
-        e.windows.commItemConfirm(TID_GAME_PET_MISTAKE_DESC, yes);
+        // ---- closure (task ui-closure, WP-CFEAT-50): the Yes of CWndCommItemDlg sends SendPetTamerMistake(m_dwObjId) for this
+        // scroll only (WndField.cpp:13463), after the trade-window busy check; it never goes through SendDoUseItem
+        e.windows.commItemConfirm(TID_GAME_PET_MISTAKE_DESC, () => {
+          if (TRADE_WINDOWS.some((a) => e.isOpen(a))) {
+            this.#say(TID_GAME_TRADELIMITUSING);
+            return;
+          }
+          e.send.petTamerMistake(cur.objId);
+        });
         return 'confirm';
       case II_SYS_SYS_SCR_PET_HATCH:
         e.windows.commItemConfirm(TID_GAME_PET_HATCH_DESC, yes);

@@ -72,16 +72,17 @@ fn leave(svc: &mut Services, ctx: &mut GameCtx<'_>, p: ObjId, world: WorldId, la
     if member_inside {
         return;
     }
-    destroy(svc, ctx, p, world, party, layer);
+    destroy(svc, ctx, Some(p), world, party, layer);
 }
 
 /// `DestroyDungeonLayer` + `ResetDungeonCoolTimeInfo`: the layer is invalidated (the garbage collection releases it
 /// once nobody is in it; the occupants are driven out every tick until then), the cooldowns of that dungeon now bind
-/// its party too, and `instance.destroy` is audited with `actor` as the actor.
+/// its party too, and `instance.destroy` is audited with `actor` as the actor (no actor, no game-side line: the admin
+/// console's `admin.content` record is the audit of [`admin_close`]).
 fn destroy(
     svc: &mut Services,
     ctx: &mut GameCtx<'_>,
-    actor: ObjId,
+    actor: Option<ObjId>,
     world: WorldId,
     party: PartyId,
     layer: LayerId,
@@ -98,18 +99,43 @@ fn destroy(
             c.party = None;
         }
     }
-    crate::audit::emit_for(
-        ctx,
-        PlayerRef(actor),
-        INSTANCE_DESTROY,
-        serde_json::json!({
-            "world": world.0,
-            "layer": layer.0,
-            "party": party.0,
-            "state": inst.state.kind(),
-            "players": inst.player_count,
-        }),
-    );
+    if let Some(actor) = actor {
+        crate::audit::emit_for(
+            ctx,
+            PlayerRef(actor),
+            INSTANCE_DESTROY,
+            serde_json::json!({
+                "world": world.0,
+                "layer": layer.0,
+                "party": party.0,
+                "state": inst.state.kind(),
+                "players": inst.player_count,
+            }),
+        );
+    }
+}
+
+// ---- admin console (WP-ADMIN-31, task admin-content) ----------------------------------------------------------------
+
+/// `Close` of the console's instance panel: the dungeon `(world, party)` is destroyed exactly as the original's
+/// `DestroyDungeonLayer` does it after the last leave ([`destroy`] with no actor): the layer is invalidated, the
+/// cooldowns of that dungeon now bind its party, nothing is audited on the game side. The occupants are driven out on
+/// the next ticks (`EventDriveOut`/[`go_out_worlds`]) like those of any destroyed dungeon. `false` when the
+/// dungeon is gone.
+pub(crate) fn admin_close(
+    svc: &mut Services,
+    ctx: &mut GameCtx<'_>,
+    world: WorldId,
+    party: PartyId,
+) -> bool {
+    let Some(layer) = layer_of(party) else {
+        return false;
+    };
+    if !svc.event.instances.instances.contains_key(&(world, party)) {
+        return false;
+    }
+    destroy(svc, ctx, None, world, party, layer);
+    true
 }
 
 /// `CInstanceDungeonHelper::GoOut`: `REPLACE(marking world, marking pos, REPLACE_FORCE, layer 0)`. FIX: a marking

@@ -134,6 +134,12 @@ export interface OverlayAssets {
   image(path: string): OverlayImage | null;
   /** A sprite of an atlas by the lower-case `.inc` path and the sprite index. */
   sprite(atlas: string, index: number): OverlayImage | null;
+  // ---- render-env (doc 41 §19.6, task render-env)
+  /**
+   * The number of sprites of an atlas (`GetNumber()` of the `.inc`), `undefined` while the atlas is not loaded or the source cannot
+   * tell. The emoticon requests ask it for the index guard of `AddEmoticon`.
+   */
+  count?(atlas: string): number | undefined;
 }
 
 /** An assets port with nothing in it (tests, before the textures exist). */

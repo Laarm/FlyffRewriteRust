@@ -80,10 +80,25 @@ export interface UltimateBand {
   gems?: readonly (string | null)[];
 }
 
+/**
+ * A small picture right of a text line (45 WP-CFEAT-48: the element icon of each monster in the world-map tooltip, `tooltip.cpp:647-696`): a cut of an atlas texture.
+ * A tooltip with badges is 18 px wider (`SetWorldMapMonsterInfo`).
+ */
+export interface TooltipBadge {
+  /** The laid-out line it follows (0-based). */
+  line: number;
+  /** The texture of the atlas (`icon/icon_monelemantkind.dds`). */
+  path: string;
+  /** The rect of the picture in the texture. */
+  cut: { x: number; y: number; w: number; h: number };
+}
+
 /** The composed text of one tooltip. */
 export interface TooltipContent {
   runs: RichRun[];
   ultimate?: UltimateBand;
+  /** Pictures at the end of lines (`put` only). */
+  badges?: readonly TooltipBadge[];
   /**
    * The text depends on the clock (a cooldown, a keep time): the host re-composes it once a second while it is shown and never
    * serves it from the cache.
@@ -110,4 +125,6 @@ export interface TooltipComposers {
 /** Optional extras of a text tooltip. */
 export interface TooltipExtra {
   ultimate?: UltimateBand;
+  /** Pictures at the end of lines (the box grows by 18 px). */
+  badges?: readonly TooltipBadge[];
 }

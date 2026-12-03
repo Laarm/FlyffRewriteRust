@@ -8,6 +8,7 @@ import {
   type FlyffDebugProbe,
   type ProbeEntity,
   type ProbeEntityKind,
+  type ProbePerf,
   type ProbeSelf,
   type ProbeSession,
 } from '../debug/probe';
@@ -45,6 +46,32 @@ function entityPos(rec: EntityRecord): readonly [number, number, number] {
   const spawn = rec.spawn;
   const p = 'obj' in spawn ? spawn.obj?.pos : undefined;
   return [p?.x ?? 0, p?.y ?? 0, p?.z ?? 0];
+}
+
+/** `performance.memory` exists in Chromium only (exact with `--enable-precise-memory-info`). */
+function usedJsHeap(): number | null {
+  const memory = (globalThis.performance as { memory?: { usedJSHeapSize?: unknown } } | undefined)
+    ?.memory;
+  return typeof memory?.usedJSHeapSize === 'number' ? memory.usedJSHeapSize : null;
+}
+
+/** The value of `__flyffDebug.perf()` (measure-client, WP-CLIENT-32). */
+function perfSnapshot(ctx: ClientContext): ProbePerf {
+  const pool = ctx.workers?.stats();
+  return {
+    jsHeapBytes: usedJsHeap(),
+    wasmMemoryBytes: ctx.sim.stats.memBytes,
+    decodeWorkers: pool
+      ? {
+          size: pool.size,
+          idle: pool.idle,
+          busy: pool.busy,
+          queued: pool.queued,
+          crashes: pool.crashes,
+          recycled: pool.recycled,
+        }
+      : null,
+  };
 }
 
 export function createContextProbe(ctx: ClientContext, options: { e2e: boolean }): FlyffDebugProbe {
@@ -126,6 +153,10 @@ export function createContextProbe(ctx: ClientContext, options: { e2e: boolean }
           unknown: reg.unknown,
           unhandled: reg.unhandled,
           handlerErrors: reg.errors,
+          // ---- measure-client (WP-CLIENT-32): the inbound frame queue
+          inboundQueue: ctx.net.inbound.depth,
+          inboundQueueMax: ctx.net.inbound.stats.maxDepth,
+          inboundOverflows: ctx.net.inbound.stats.overflows,
         };
       },
       loop: () => {
@@ -145,6 +176,12 @@ export function createContextProbe(ctx: ClientContext, options: { e2e: boolean }
           wasmCallsByCategoryMax: w.maxByCategory,
           wasmOverBudget: w.overBudget,
           wasmUiCallsMax: w.maxUiCalls,
+          // ---- measure-client (WP-CLIENT-32 / WP-TEST-15): what GameLoop.stats counts besides the above
+          iterations: s.iterations,
+          overBudgetFrames: s.overBudgetFrames,
+          overloaded: s.overloaded,
+          eventsPerFrameMax: s.eventsPerFrameMax,
+          sections: s.sections,
           frameTimes: (n) => ctx.loop.frameTimes.last(n),
         };
       },
@@ -177,6 +214,9 @@ export function createContextProbe(ctx: ClientContext, options: { e2e: boolean }
     stats: () => Object.fromEntries(ctx.bundles.stats),
     textCount: () => ctx.data?.bundle('texts')?.size ?? 0,
   });
+  // ---- measure-client (task measure-client, WP-CLIENT-32): `__flyffDebug.perf()`, the memory figures of the page (callable, so a
+  // Playwright `page.evaluate(() => __flyffDebug.perf())` and the overlay read the same numbers)
+  probe.extend('perf', () => perfSnapshot(ctx));
   probe.setTestHook('sentLog', (n) => ctx.net.sender.recent(n));
   probe.setTestHook('simulateHidden', (on) => {
     ctx.background.simulateHidden(on);

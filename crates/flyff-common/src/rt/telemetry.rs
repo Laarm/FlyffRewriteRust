@@ -409,6 +409,31 @@ pub const OBJECT_KINDS: [&str; 5] = ["player", "monster", "npc", "item", "ctrl"]
 /// (logout, return to character select, shutdown), `shutdown` is the subset taken by the shutdown countdown.
 pub const SAVE_REASONS: [&str; 5] = ["periodic", "urgent", "world_change", "logout", "shutdown"];
 
+// ---- metrics catalogue (doc 10 §12.2, WP-OPS-18) ----
+
+/// The labels of [`Telemetry::lua_calls`], [`Telemetry::lua_errors`] and [`Telemetry::lua_memory`]
+/// (`flyff_lua_*{state}`, Plan/20 §3.10): the five script families in `ScriptFamily::ALL` order (their
+/// `logical_name()`s), then the NPC dialog state.
+pub const LUA_STATES: [&str; 6] = [
+    "event",
+    "tax",
+    "secret_room",
+    "rainbow_race",
+    "guild_combat_1to1",
+    "npc",
+];
+
+/// The labels of [`Telemetry::dialog_requests`] (`flyff_dialog_requests_total{result}`): the five results of
+/// Plan/20 §3.10 and `faulted`, the sixth field of the game's dialog counters (a superset of the plan).
+pub const DIALOG_RESULTS: [&str; 6] = [
+    "ok",
+    "throttled",
+    "range",
+    "noscript",
+    "rejected",
+    "faulted",
+];
+
 /// A `(sum, count)` pair of counters (`phase_ns` of Plan/10 §12.1).
 #[derive(Debug, Default)]
 pub struct Counter2 {
@@ -464,6 +489,9 @@ pub struct Health {
     state: AtomicU8,
     /// Whether the lobby accepts new logins.
     pub accepting_logins: AtomicBool,
+    /// The maintenance mode (`auth.maintenance`, switched by `/maintenance`, the admin page and `reload`): the
+    /// ONE shared flag that the login, registration and bootstrap gates read per request (12 §5.8, WP-AUTH-18).
+    pub maintenance: AtomicBool,
     /// The persistence writer is in transient-retry mode.
     pub db_degraded: AtomicBool,
     /// Unix seconds of the shutdown deadline, `0` = none.
@@ -475,6 +503,7 @@ impl Default for Health {
         Self {
             state: AtomicU8::new(HealthState::Starting as u8),
             accepting_logins: AtomicBool::new(false),
+            maintenance: AtomicBool::new(false),
             db_degraded: AtomicBool::new(false),
             shutdown_deadline_unix_s: AtomicI64::new(0),
         }
@@ -633,6 +662,17 @@ pub struct Telemetry {
     pub health: Health,
     /// Duration of start-up steps S1..S12 (ns).
     pub startup_ns: [AtomicU64; 12],
+    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18); written by the game thread each tick (the Lua host is `Rc`
+    // based and not `Send`, so its counters travel through these atomics) ----
+    /// Lua calls by [`LUA_STATES`] (`flyff_lua_calls_total{state}`): monotone, a reload of the NPC state does not
+    /// lower them.
+    pub lua_calls: [AtomicU64; 6],
+    /// Lua calls that faulted their script by [`LUA_STATES`] (`flyff_lua_errors_total{state}`): monotone.
+    pub lua_errors: [AtomicU64; 6],
+    /// Bytes in use by each Lua state by [`LUA_STATES`] (`flyff_lua_memory_bytes{state}`): a gauge.
+    pub lua_memory: [AtomicU64; 6],
+    /// NPC dialog requests by [`DIALOG_RESULTS`] (`flyff_dialog_requests_total{result}`).
+    pub dialog_requests: [AtomicU64; 6],
 }
 
 impl Default for Telemetry {
@@ -685,6 +725,11 @@ impl Telemetry {
             persist_queue_depth: AtomicU64::new(0),
             health: Health::default(),
             startup_ns: std::array::from_fn(|_| AtomicU64::new(0)),
+            // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18) ----
+            lua_calls: std::array::from_fn(|_| AtomicU64::new(0)),
+            lua_errors: std::array::from_fn(|_| AtomicU64::new(0)),
+            lua_memory: std::array::from_fn(|_| AtomicU64::new(0)),
+            dialog_requests: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 

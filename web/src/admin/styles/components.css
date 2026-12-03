@@ -640,6 +640,12 @@
   font-size: 11px;
 }
 
+/* ---- floating layer: popups in a portal on <body>, placed by FloatingLayer.tsx (above dialogs and drawers, below toasts and tips) ---- */
+.adm-floating {
+  position: fixed;
+  z-index: 150;
+}
+
 /* ---- menu ---- */
 .adm-menu {
   position: relative;
@@ -664,23 +670,15 @@
 }
 
 .adm-menu__list {
-  position: absolute;
-  top: calc(100% + 4px);
-  z-index: 60;
   min-width: 240px;
+  max-width: min(360px, calc(100vw - 16px));
+  max-height: var(--adm-floating-room, none);
   padding: 4px;
+  overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-2);
-}
-
-.adm-menu__list--end {
-  right: 0;
-}
-
-.adm-menu__list--start {
-  left: 0;
 }
 
 .adm-menu__item {

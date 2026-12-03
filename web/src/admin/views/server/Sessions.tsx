@@ -1,6 +1,7 @@
 // Server -> Sessions & network (Plan/25 section 9.3; WP-ADMIN-26): the gateway sessions (lobby, character select, in the world)
-// from `GET /admin/api/sessions` with a kick action, the avatars in the world, and the per-session network statistics, which are
-// phase-gated on WP-OPS-18 (`GET /admin/api/netstats` answers `needs_feature` until then).
+// from `GET /admin/api/sessions` with a kick action, the avatars in the world, and the per-session network statistics of
+// `GET /admin/api/netstats?session=` (WP-OPS-18 answers it; the tab prints the figures as plain values and a table per message
+// type is an open admin-UI item, so the `needs_feature` branch below only serves an older server).
 import { Fragment, useState } from 'react';
 import { isApiError, rest } from '../../api/rest';
 import { runConfirmed } from '../../app/mutate';
@@ -143,7 +144,9 @@ function NetworkStats({ sessions }: { readonly sessions: readonly GatewaySession
         </dl>
       )}
       {state.kind === 'idle' && sessions.length === 0 && (
-        <NeedsFeature wp="WP-OPS-18" title="Network statistics" />
+        <p className="adm-muted" data-testid="net-no-session">
+          {T.sessions.emptyGateway}
+        </p>
       )}
     </section>
   );

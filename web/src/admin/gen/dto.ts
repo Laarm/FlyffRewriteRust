@@ -459,7 +459,7 @@ serial: number,
  * How many.
  */
 count: number, } };
-export type QuestOp = "start" | "complete" | "remove";
+export type QuestOp = "start" | "complete" | "remove" | "reset" | "remove_completed" | "remove_all";
 export type CharacterEdit = { "level": { 
 /**
  * The level.
@@ -1510,7 +1510,11 @@ war: GuildWarState | null,
 /**
  * Creation time (unix seconds).
  */
-created_at: number, };
+created_at: number, 
+/**
+ * What the list column "house" shows; `null` for a guild without a house (WP-ADMIN-31).
+ */
+house: GuildHouseBriefDto | null, };
 export type GuildLevelRow = { 
 /**
  * The level `1..=50`.
@@ -1701,7 +1705,11 @@ bank_hidden: boolean,
 /**
  * The log rows the game keeps in memory per kind.
  */
-log_tail: GuildLogTail, };
+log_tail: GuildLogTail, 
+/**
+ * The guild house, when the guild has one: what the drawer's House tab shows (WP-ADMIN-31).
+ */
+house: GuildHouseDto | null, };
 export type GuildLogRow = { 
 /**
  * The row id (the `before` cursor).
@@ -2734,7 +2742,7 @@ effect: boolean,
  */
 title: string, 
 /**
- * The console can change it (needs WP-GM-30).
+ * The console can change it (`event::weather::{fall_rain, stop_rain}`, WP-GM-30).
  */
 control: boolean, };
 export type EventInfoDto = { 
@@ -2778,6 +2786,1108 @@ title: string,
  * The work package that has to land first.
  */
 wp: string, };
+export type PanelStamp = { 
+/**
+ * Unix milliseconds.
+ */
+unix_ms: number, 
+/**
+ * `YYYY-MM-DD HH:MM:SS` in the server time zone.
+ */
+local: string, 
+/**
+ * `YYYY-MM-DD HH:MM:SS` in UTC.
+ */
+utc: string, };
+export type PanelNamed = { 
+/**
+ * The id.
+ */
+id: number, 
+/**
+ * The name (`#<id>` when unknown).
+ */
+name: string, };
+export type PanelFlag = { 
+/**
+ * The configuration key (`events.rainbow_race`).
+ */
+key: string, 
+/**
+ * The flag is on now.
+ */
+on: boolean, };
+export type EventFamilyDto = { 
+/**
+ * `event`, `tax`, `secret_room`, `rainbow_race` or `guild_combat_1to1`.
+ */
+family: string, 
+/**
+ * `ready`, `missing` or `faulted`.
+ */
+status: string, 
+/**
+ * The fault text of a faulted family.
+ */
+error: string | null, 
+/**
+ * When it faulted (game milliseconds).
+ */
+faulted_at_ms: number | null, };
+export type PanelLuaEventDto = { 
+/**
+ * The event id.
+ */
+id: number, 
+/**
+ * Its title.
+ */
+title: string, 
+/**
+ * Its state.
+ */
+state: number, };
+export type PanelRunningEventDto = { 
+/**
+ * The event id.
+ */
+id: number, 
+/**
+ * Its description.
+ */
+desc: string, };
+export type PanelJobDto = { 
+/**
+ * The job name.
+ */
+name: string, 
+/**
+ * `periodic`, `slot` or `wall`.
+ */
+kind: string, 
+/**
+ * The readable schedule.
+ */
+schedule: string, 
+/**
+ * The gate is open.
+ */
+gate_open: boolean, 
+/**
+ * How many times it ran.
+ */
+runs: number, 
+/**
+ * The next fire.
+ */
+next: PanelStamp | null, };
+export type EventsPanelDto = { 
+/**
+ * The script families.
+ */
+families: Array<EventFamilyDto>, 
+/**
+ * The `Event` family is ready (the event list is real).
+ */
+events_ready: boolean, 
+/**
+ * The Event.lua events.
+ */
+events: Array<PanelLuaEventDto>, 
+/**
+ * The running events.
+ */
+running: Array<PanelRunningEventDto>, 
+/**
+ * The rate modifiers with their sources (the rows of `GET /admin/api/events/modifiers`).
+ */
+modifiers: Array<ModifierRow>, 
+/**
+ * The event wall jobs and the two siege jobs.
+ */
+jobs: Array<PanelJobDto>, };
+export type LordCandidateDto = { 
+/**
+ * The character.
+ */
+character: PanelNamed, 
+/**
+ * The deposit in penya.
+ */
+deposit: number, 
+/**
+ * The votes.
+ */
+votes: number, 
+/**
+ * The pledge.
+ */
+pledge: string, 
+/**
+ * When the candidacy was created.
+ */
+created_at: PanelStamp, };
+export type LordElectionDto = { 
+/**
+ * The election id.
+ */
+id: number, 
+/**
+ * `Ready`, `Candidacy`, `Vote` or `Expired`.
+ */
+state: string, 
+/**
+ * The wire code.
+ */
+state_code: number, 
+/**
+ * When the candidacy starts.
+ */
+begin_at: PanelStamp | null, 
+/**
+ * The votes needed to win.
+ */
+requirement: number, 
+/**
+ * The candidates.
+ */
+candidates: Array<LordCandidateDto>, 
+/**
+ * How many electors voted.
+ */
+voters: number, };
+export type LordEventDto = { 
+/**
+ * Who created it.
+ */
+creator: PanelNamed, 
+/**
+ * Minutes left.
+ */
+minutes_left: number, 
+/**
+ * The EXP factor it adds.
+ */
+exp_factor: number, 
+/**
+ * The drop factor it adds.
+ */
+item_factor: number, };
+export type LordSkillDto = { 
+/**
+ * The skill id.
+ */
+skill: number, 
+/**
+ * Its name.
+ */
+name: string, 
+/**
+ * Minutes left of the cooldown.
+ */
+minutes_left: number, 
+/**
+ * The full cool time in minutes.
+ */
+cooltime: number, };
+export type LordPanelDto = { 
+/**
+ * The election step runs.
+ */
+process: boolean, 
+/**
+ * The calendar is usable.
+ */
+scheduled: boolean, 
+/**
+ * The lord.
+ */
+lord: PanelNamed | null, 
+/**
+ * The election.
+ */
+election: LordElectionDto, 
+/**
+ * The running lord events.
+ */
+events: Array<LordEventDto>, 
+/**
+ * The skills.
+ */
+skills: Array<LordSkillDto>, 
+/**
+ * The EXP factor of all events.
+ */
+exp_factor: number, 
+/**
+ * The drop factor of all events.
+ */
+item_factor: number, };
+export type TaxKindDto = { 
+/**
+ * `sales`, `purchase` or `admission`.
+ */
+kind: string, 
+/**
+ * The rate now.
+ */
+rate: number, 
+/**
+ * The rate from the next change on.
+ */
+next_rate: number, 
+/**
+ * How many taxed bookings.
+ */
+count: number, 
+/**
+ * The collected penya below one Perin.
+ */
+gold: number, 
+/**
+ * The collected Perins.
+ */
+perin: number, };
+export type TaxEntryDto = { 
+/**
+ * `east`, `west` or `all`.
+ */
+area: string, 
+/**
+ * The owner now (a guild, or the lord for `all`).
+ */
+owner: PanelNamed | null, 
+/**
+ * The owner from the next change on.
+ */
+next_owner: PanelNamed | null, 
+/**
+ * The next owner has chosen the rates.
+ */
+rate_set: boolean, 
+/**
+ * The kinds.
+ */
+kinds: Array<TaxKindDto>, };
+export type TaxPanelDto = { 
+/**
+ * The lord election votes.
+ */
+voting: boolean, 
+/**
+ * The round in force.
+ */
+round: number, 
+/**
+ * When the round started.
+ */
+changed_at: PanelStamp, 
+/**
+ * The next weekly change.
+ */
+next_change: PanelStamp | null, 
+/**
+ * Seconds to the next change.
+ */
+next_change_in_s: number, 
+/**
+ * The local date of the last payout.
+ */
+last_paid_on: string | null, 
+/**
+ * The minimum rate.
+ */
+min_rate: number, 
+/**
+ * The maximum rate.
+ */
+max_rate: number, 
+/**
+ * East, West and All.
+ */
+entries: Array<TaxEntryDto>, };
+export type SrTenderDto = { 
+/**
+ * The guild.
+ */
+guild: PanelNamed, 
+/**
+ * The tender in penya.
+ */
+penya: number, 
+/**
+ * The war state.
+ */
+war: string, 
+/**
+ * The kills.
+ */
+kills: number, 
+/**
+ * The room world.
+ */
+room: number | null, 
+/**
+ * The line-up.
+ */
+lineup: Array<PanelNamed>, 
+/**
+ * The monsters still to spawn.
+ */
+pending: number, };
+export type SrSideDto = { 
+/**
+ * The continent code.
+ */
+continent: number, 
+/**
+ * `East` or `West`.
+ */
+name: string, 
+/**
+ * The side state.
+ */
+state: string, 
+/**
+ * Milliseconds to the side's deadline.
+ */
+remain_ms: number, 
+/**
+ * The guilds that failed.
+ */
+failed: number, 
+/**
+ * The tenders.
+ */
+tenders: Array<SrTenderDto>, };
+export type SecretRoomPanelDto = { 
+/**
+ * The manager state.
+ */
+state: string, 
+/**
+ * The wire code.
+ */
+state_code: number, 
+/**
+ * Milliseconds to the manager's deadline.
+ */
+remain_ms: number, 
+/**
+ * The round.
+ */
+round: number, 
+/**
+ * Tender rows waiting for the close batch.
+ */
+pending_result: number, 
+/**
+ * The sides.
+ */
+sides: Array<SrSideDto>, };
+export type SiegeBidderDto = { 
+/**
+ * The guild.
+ */
+guild: PanelNamed, 
+/**
+ * The bid in penya.
+ */
+fee: number, 
+/**
+ * The entry counts.
+ */
+active: boolean, 
+/**
+ * The stored status.
+ */
+status: string, 
+/**
+ * The place in the ranking.
+ */
+rank: number | null, 
+/**
+ * Among the admitted guilds.
+ */
+admitted: boolean, 
+/**
+ * When the guild first applied.
+ */
+applied_at: PanelStamp, };
+export type SiegeConfigDto = { 
+/**
+ * The minimum bid.
+ */
+join_penya: number, 
+/**
+ * The minimum guild level.
+ */
+guild_level: number, 
+/**
+ * The minimum number of bidders.
+ */
+min_join_guild_size: number, 
+/**
+ * The admitted guilds.
+ */
+max_join_guild_size: number, };
+export type SiegePanelDto = { 
+/**
+ * The state.
+ */
+state: string, 
+/**
+ * The wire code.
+ */
+state_code: number, 
+/**
+ * The war state.
+ */
+war_state: string, 
+/**
+ * The war state code.
+ */
+war_state_code: number, 
+/**
+ * The siege id.
+ */
+siege_id: number, 
+/**
+ * When it opened.
+ */
+opened_at: PanelStamp | null, 
+/**
+ * The script row that runs next.
+ */
+step: number, 
+/**
+ * Seconds to the next script row.
+ */
+step_in_s: number, 
+/**
+ * `none`, `early` or `gm_cancel`.
+ */
+stop_request: string, 
+/**
+ * A GM cancelled this siege.
+ */
+gm_cancelled: boolean, 
+/**
+ * The bid entries.
+ */
+bidders: Array<SiegeBidderDto>, 
+/**
+ * The active bidders.
+ */
+n_bidders: number, 
+/**
+ * The sum of the admitted bids.
+ */
+prize_pool: number, 
+/**
+ * The winner of the last siege.
+ */
+win_guild: PanelNamed | null, 
+/**
+ * Its consecutive wins.
+ */
+win_count: number, 
+/**
+ * The best player of the last siege.
+ */
+best_player: PanelNamed | null, 
+/**
+ * The next fire of the weekly opening.
+ */
+next_open: PanelStamp | null, 
+/**
+ * The script numbers.
+ */
+config: SiegeConfigDto, };
+export type Gc1to1TenderDto = { 
+/**
+ * The guild.
+ */
+guild: PanelNamed, 
+/**
+ * The tender in penya.
+ */
+penya: number, 
+/**
+ * The line-up size.
+ */
+lineup: number, 
+/**
+ * The arena stage once paired.
+ */
+stage: number | null, 
+/**
+ * When the amount was set.
+ */
+tendered_at: PanelStamp, };
+export type Gc1to1FailedDto = { 
+/**
+ * The guild.
+ */
+guild: PanelNamed, 
+/**
+ * The tender in penya.
+ */
+penya: number, };
+export type Gc1to1ArenaSideDto = { 
+/**
+ * The guild.
+ */
+guild: PanelNamed, 
+/**
+ * The line-up size.
+ */
+lineup: number, 
+/**
+ * The lives left.
+ */
+lives: number, 
+/**
+ * The rounds won.
+ */
+wins: number, 
+/**
+ * The last round's result.
+ */
+last: string, };
+export type Gc1to1ArenaDto = { 
+/**
+ * The arena world.
+ */
+world: number, 
+/**
+ * The stage.
+ */
+stage: number, 
+/**
+ * The arena state.
+ */
+state: string, 
+/**
+ * The wire code.
+ */
+state_code: number, 
+/**
+ * The round being fought.
+ */
+prog: number, 
+/**
+ * The number of rounds.
+ */
+total: number, 
+/**
+ * The close wait ran.
+ */
+ended: boolean, 
+/**
+ * The two sides.
+ */
+sides: Array<Gc1to1ArenaSideDto>, };
+export type Gc1to1ConfigDto = { 
+/**
+ * The minimum tender.
+ */
+min_join_penya: number, 
+/**
+ * The minimum guild level.
+ */
+min_guild_level: number, 
+/**
+ * Fewer tenders cancel the opening.
+ */
+min_join_guild: number, 
+/**
+ * The guilds that fight.
+ */
+max_join_guild: number, 
+/**
+ * The smallest line-up.
+ */
+min_join_player: number, 
+/**
+ * The largest line-up.
+ */
+max_join_player: number, };
+export type Gc1to1PanelDto = { 
+/**
+ * The state.
+ */
+state: string, 
+/**
+ * The wire code.
+ */
+state_code: number, 
+/**
+ * Milliseconds to the manager timer.
+ */
+remaining_ms: number, 
+/**
+ * The round.
+ */
+round: number, 
+/**
+ * The tenders.
+ */
+tenders: Array<Gc1to1TenderDto>, 
+/**
+ * The failed tenders.
+ */
+failed: Array<Gc1to1FailedDto>, 
+/**
+ * The arenas.
+ */
+arenas: Array<Gc1to1ArenaDto>, 
+/**
+ * The next fire of the opening job.
+ */
+next_open: PanelStamp | null, 
+/**
+ * The script numbers.
+ */
+config: Gc1to1ConfigDto, };
+export type RainbowRacerDto = { 
+/**
+ * The character.
+ */
+character: PanelNamed, 
+/**
+ * The bit of the game being played.
+ */
+now_game: number, 
+/**
+ * The bits of the completed games.
+ */
+completed_mask: number, 
+/**
+ * How many of the seven games are completed.
+ */
+completed: number, 
+/**
+ * Finished at the end NPC.
+ */
+finished: boolean, 
+/**
+ * The finishing place, 0 while not finished.
+ */
+ranking: number, 
+/**
+ * When the character applied.
+ */
+applied_at: PanelStamp, };
+export type RainbowPanelDto = { 
+/**
+ * The state.
+ */
+state: string, 
+/**
+ * The legacy code.
+ */
+state_code: number, 
+/**
+ * Milliseconds to the next transition.
+ */
+remain_ms: number, 
+/**
+ * The round.
+ */
+round: number, 
+/**
+ * Applicants and racers.
+ */
+applicants: number, 
+/**
+ * A GM holds the application state.
+ */
+gm_hold: boolean, 
+/**
+ * Eliminated racers.
+ */
+failed: number, 
+/**
+ * The racers.
+ */
+racers: Array<RainbowRacerDto>, 
+/**
+ * The finishing order.
+ */
+ranking: Array<PanelNamed>, 
+/**
+ * The previous race's ranking.
+ */
+prev_ranking: Array<PanelNamed>, 
+/**
+ * The next fire of the opening job.
+ */
+next_open: PanelStamp | null, };
+export type QuizSetDto = { 
+/**
+ * `ox` or `4c`.
+ */
+quiz_type: string, 
+/**
+ * Enabled questions.
+ */
+enabled: number, 
+/**
+ * Enabled questions never asked.
+ */
+never_asked: number, 
+/**
+ * When a question of the set was last asked (Unix seconds).
+ */
+last_asked: number | null, };
+export type QuizSetsDto = { 
+/**
+ * One row per type.
+ */
+sets: Array<QuizSetDto>, };
+export type QuizPanelDto = { 
+/**
+ * A quiz runs.
+ */
+running: boolean, 
+/**
+ * An open waits for its questions.
+ */
+loading: boolean, 
+/**
+ * The phase name.
+ */
+phase: string, 
+/**
+ * The `QE_*` code.
+ */
+phase_code: number, 
+/**
+ * `ox` or `4c` once a quiz runs.
+ */
+quiz_type: string | null, 
+/**
+ * The type `QuizEvent.lua` configures.
+ */
+configured_type: string | null, 
+/**
+ * Milliseconds to the next phase change.
+ */
+remaining_ms: number | null, 
+/**
+ * The game-time deadline of the phase.
+ */
+next_ms: number, 
+/**
+ * The event id.
+ */
+event_id: number, 
+/**
+ * The questions loaded for the run.
+ */
+questions: number, 
+/**
+ * The questions still to ask.
+ */
+questions_left: number, 
+/**
+ * The number of the question on screen.
+ */
+question_no: number, 
+/**
+ * Why the last open was refused.
+ */
+refused: string | null, 
+/**
+ * The question sets of the database; `null` when they could not be read (see `sets_error`).
+ */
+sets: QuizSetsDto | null, 
+/**
+ * The message of a failed read of the sets.
+ */
+sets_error: string | null, };
+export type InstanceDto = { 
+/**
+ * The dungeon world.
+ */
+world: number, 
+/**
+ * The dungeon's name.
+ */
+dungeon: string, 
+/**
+ * The layer id.
+ */
+layer: number, 
+/**
+ * The party.
+ */
+party: number, 
+/**
+ * The party leader.
+ */
+leader: PanelNamed | null, 
+/**
+ * The party members.
+ */
+members: number, 
+/**
+ * `normal`, `mid_boss`, `boss` or `cleared`.
+ */
+state: string, 
+/**
+ * The monsters that fell.
+ */
+kill_count: number, 
+/**
+ * The counted members.
+ */
+player_count: number, 
+/**
+ * When it was created (game milliseconds).
+ */
+created_at_ms: number, 
+/**
+ * Its age in seconds.
+ */
+age_s: number, 
+/**
+ * Monsters alive on the layer.
+ */
+monsters: number, 
+/**
+ * Players on the layer.
+ */
+players: number, 
+/**
+ * The layer is live.
+ */
+layer_live: boolean, };
+export type InstancesPanelDto = { 
+/**
+ * The most dungeon layers at a time.
+ */
+max_instance_dungeon: number, 
+/**
+ * Characters with cooldown records.
+ */
+cooldown_characters: number, 
+/**
+ * Running leaver kick timers.
+ */
+kick_timers: number, 
+/**
+ * The dungeons.
+ */
+rows: Array<InstanceDto>, };
+export type GuildHouseDto = { 
+/**
+ * The guild.
+ */
+guild: PanelNamed, 
+/**
+ * The house world.
+ */
+world: number, 
+/**
+ * The end of the paid upkeep; `null` = expired.
+ */
+upkeep_until: PanelStamp | null, 
+/**
+ * The upkeep ran out.
+ */
+expired: boolean, 
+/**
+ * Days of upkeep left.
+ */
+days_left: number | null, 
+/**
+ * When the house was bought.
+ */
+created_at: PanelStamp, 
+/**
+ * Listed furniture.
+ */
+furniture_listed: number, 
+/**
+ * Installed furniture.
+ */
+furniture_installed: number, 
+/**
+ * The next keep time that ends.
+ */
+next_furniture_expiry: PanelStamp | null, 
+/**
+ * The room layer is live.
+ */
+layer_live: boolean, 
+/**
+ * Players inside.
+ */
+players_inside: number, };
+export type GuildHouseBriefDto = { 
+/**
+ * The end of the paid upkeep in Unix seconds; 0 = expired.
+ */
+upkeep_until: number, 
+/**
+ * The upkeep ran out.
+ */
+expired: boolean, 
+/**
+ * Installed furniture.
+ */
+installed: number, };
+export type HousingRoomDto = { 
+/**
+ * The owner.
+ */
+owner: PanelNamed, 
+/**
+ * List entries.
+ */
+items: number, 
+/**
+ * Installed pieces.
+ */
+installed: number, 
+/**
+ * Entries whose list-up is unconfirmed.
+ */
+pending: number, 
+/**
+ * Friends who may enter.
+ */
+visitors: number, 
+/**
+ * `live`, `draining` or `none`.
+ */
+layer: string, 
+/**
+ * Players inside.
+ */
+inside: number, };
+export type HousingPanelDto = { 
+/**
+ * The guild houses.
+ */
+guild_houses: Array<GuildHouseDto>, 
+/**
+ * The personal rooms in memory (owners in the world only).
+ */
+rooms: Array<HousingRoomDto>, };
+export type PanelBodyDto = { "panel": "events" } & EventsPanelDto | { "panel": "lord" } & LordPanelDto | { "panel": "tax" } & TaxPanelDto | { "panel": "secret-room" } & SecretRoomPanelDto | { "panel": "guild-siege" } & SiegePanelDto | { "panel": "gc1to1" } & Gc1to1PanelDto | { "panel": "rainbow-race" } & RainbowPanelDto | { "panel": "quiz" } & QuizPanelDto | { "panel": "instances" } & InstancesPanelDto | { "panel": "housing" } & HousingPanelDto;
+export type PanelViewDto = { 
+/**
+ * The panel id.
+ */
+panel: string, 
+/**
+ * The wall clock of the tick the view was taken at (Unix milliseconds).
+ */
+as_of_ms: number, 
+/**
+ * That tick.
+ */
+tick: number, 
+/**
+ * The server time zone's name.
+ */
+zone: string, 
+/**
+ * The event flag of the feature, for the panels that have one.
+ */
+flag: PanelFlag | null, 
+/**
+ * The panel's own view.
+ */
+body: PanelBodyDto, };
+export type ContentReloadBody = { 
+/**
+ * `event`, `tax`, `secret_room`, `rainbow_race` or `guild_combat_1to1`.
+ */
+family: string, };
+export type ContentActionBody = { 
+/**
+ * The manager state the console showed (`Close`, `Open`, ...); a mismatch is `409 stale_target`.
+ */
+expect?: string | null, 
+/**
+ * `gc1to1/open`: keep the unclaimed refunds claimable (`/gc1to1open 1`).
+ */
+server_down?: boolean | null, 
+/**
+ * `instances/close`: the dungeon world.
+ */
+world?: number | null, 
+/**
+ * `instances/close`: the layer.
+ */
+layer?: number | null, };
+export type ContentActionResult = { 
+/**
+ * The panel.
+ */
+panel: string, 
+/**
+ * The action.
+ */
+action: string, 
+/**
+ * The state line before.
+ */
+before: string, 
+/**
+ * The state line after (an advance verb still shows the old state).
+ */
+after: string, 
+/**
+ * The fresh view of the panel.
+ */
+view: PanelViewDto, };
+export type QuizImportBody = { 
+/**
+ * The question file (`[[question]]` entries, the format of `flyff quiz import`).
+ */
+text: string, 
+/**
+ * Import only this type: `ox` or `4c`; `null` imports both.
+ */
+type?: string | null, 
+/**
+ * Also delete the questions of that type that are not in the file (needs `type`).
+ */
+replace: boolean, };
+export type QuizImportResult = { 
+/**
+ * New questions.
+ */
+inserted: number, 
+/**
+ * Questions whose values changed.
+ */
+updated: number, 
+/**
+ * Questions that already had these values.
+ */
+unchanged: number, 
+/**
+ * Questions deleted by `replace`.
+ */
+pruned: number, 
+/**
+ * Entries of the other type that `type` skipped.
+ */
+skipped_other_type: number, 
+/**
+ * The question sets after the import.
+ */
+sets: QuizSetsDto | null, 
+/**
+ * The message of a failed read of the sets.
+ */
+sets_error: string | null, };
 export type CharacterLife = "active" | "deleted" | "sealed";
 export type CharacterListItem = { 
 /**

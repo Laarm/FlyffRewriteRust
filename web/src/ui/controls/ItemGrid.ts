@@ -50,6 +50,8 @@ export interface ItemGridDelegate {
   rightPress?(slot: number): void;
   /** `OnLButtonDblClk` on an occupied slot (before `WIN_DBLCLK` is sent to the parent). */
   dblClick?(slot: number): void;
+  /** `OnRButtonDblClk` on an occupied slot (`CWndItemCtrl`: the model viewer's try-on; task ui-help-gm). */
+  rightDblClick?(slot: number): void;
   /** The pointer entered an occupied slot (`slot`) or left the cells (`null`): put or cancel the item tooltip. */
   hover?(slot: number | null, screenRect: Rect | null): void;
   /** A shortcut was dropped: on `slot`, or on no slot (`-1`). Returns whether the drop was accepted. */
@@ -283,6 +285,14 @@ export class ItemGrid extends Control<ItemGridState> {
 
   override onRButtonDown(pt: Point): void {
     this.#delegate.rightPress?.(this.slotAt(pt));
+  }
+
+  /** The second right press of a double click on an occupied slot (the first one reached `rightPress`). */
+  override onRButtonDblClk(pt: Point): void {
+    const slot = this.slotAt(pt);
+    if (slot >= 0 && (this.state.get().cells[slot] ?? null) !== null) {
+      this.#delegate.rightDblClick?.(slot);
+    }
   }
 
   override onLButtonUp(): void {

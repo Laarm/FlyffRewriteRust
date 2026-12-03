@@ -194,8 +194,14 @@ export class Weather {
     const player = this.player;
     if (player === null) return;
     const kind = this.controller.kind;
-    if (this.controller.takeReinit() || this.sim.kind !== kind) {
-      this.sim.init(kind, particleCount(this.deps.options().textureQuality), player);
+    // ---- render-tiers (WP-REND-35): a changed texture quality re-initialises a running sim (400 drops at quality 0, else 300)
+    const wanted = particleCount(this.deps.options().textureQuality);
+    if (
+      this.controller.takeReinit() ||
+      this.sim.kind !== kind ||
+      (kind !== 'none' && this.sim.count !== wanted)
+    ) {
+      this.sim.init(kind, wanted, player);
       this.dirty = true;
     }
     if (kind === 'none') return;

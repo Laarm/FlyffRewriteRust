@@ -9,7 +9,9 @@
 //  * radio groups: a click walks back to the nearest radio with `group = true`, unchecks the radios from there up to the
 //    next group start, checks the clicked one (a radio without a group start before it is NOT checked, KEEP-QUIRK: 180
 //    of the 193 radios of the layouts rely on their window calling `setGroup(true)`);
-//  * Space and Enter in `WBS_KEY` frames press the focused / default button (`onKeyPress` / `onKeyRelease`).
+//  * Space and Enter in `WBS_KEY` frames press the focused / default button (`onKeyPress` / `onKeyRelease`);
+//  * `setFitRoom(true)` (BFIX2, D-033): the label of a check box or radio that is wider than the rect (the wider fallback
+//    font, PL-126) takes the room to its right instead of being clipped, then steps down a font (`text/textRoom.ts`).
 
 import type { ControlLayout } from '../layout/registry';
 import {
@@ -22,7 +24,9 @@ import {
   Wnm,
 } from '../layout/styles';
 import type { Shortcut } from '../dnd/shortcut';
-import type { FrameRects, Rect } from '../layout/geometry';
+import { type FrameRects, type Rect, rectEq, rectWidth } from '../layout/geometry';
+import { type FontSpec, textMetricsEpoch } from '../text/fonts';
+import { planLabel, RoomBase, roomOf } from '../text/textRoom';
 import { Control, type ControlViewState } from '../wnd/Control';
 import type { WndBase } from '../wnd/WndBase';
 import { viewOf } from './bind';
@@ -61,7 +65,12 @@ export interface ButtonState extends ControlViewState {
   disableColor: number;
   /** The icon of a menu item (theme/icon path, 20 x 20). */
   icon: string | null;
+  /** The font the room rule stepped the label down to; `null` = the default text font. */
+  fitFont: FontSpec | null;
 }
+
+/** Where the label of a check box or radio starts at most (untextured box: `lineHeight + 5`; the 14 px sprite: 16). */
+export const CHECK_LABEL_X = 20;
 
 /** The frame of a four-frame strip: disabled 3; plain 0 (highlight) / 1; pushed or checked 2. */
 export function frame4(
@@ -103,6 +112,10 @@ export class Button extends Control<ButtonState> {
   #menu: WndBase | null = null;
   #down = false;
   #keyHeld = false;
+  #fitRoom = false;
+  #active = false;
+  readonly #base = new RoomBase();
+  #epoch = textMetricsEpoch.get();
 
   constructor(layout: ControlLayout | null = null) {
     super(WTYPE_BUTTON, layout, {
@@ -118,6 +131,7 @@ export class Button extends Control<ButtonState> {
       pushColor: BUTTON_COLORS.push,
       disableColor: BUTTON_COLORS.disable,
       icon: null,
+      fitFont: null,
     });
     this.view = viewOf<Button>(ButtonView);
   }
@@ -135,6 +149,50 @@ export class Button extends Control<ButtonState> {
       if ((this.style & WBS_CHECK) !== 0) this.state.patch({ texture: DEF_CTRL_CHECK });
       else if ((this.style & WBS_RADIO) !== 0) this.state.patch({ texture: DEF_CTRL_RADIO });
     }
+  }
+
+  // ---- the room rule (text/textRoom.ts) -----------------------------------------------------------------------------
+
+  /**
+   * Turns the room rule for the label on or off (check boxes and radios only: the other kinds draw no label of their own
+   * width). The rect grows to the right for a long label, so the whole label stays a click target; off puts the rect back.
+   */
+  setFitRoom(on: boolean): void {
+    this.#fitRoom = on;
+    this.refit();
+  }
+
+  override setTitle(text: string): void {
+    super.setTitle(text);
+    this.refit();
+  }
+
+  /** Plans the label in the room the window has now and sets the rect and the font. */
+  refit(): void {
+    this.#epoch = textMetricsEpoch.get();
+    if (!this.isCreated) return;
+    const own = this.rectWindowValue;
+    const label = (this.style & (WBS_CHECK | WBS_RADIO)) !== 0;
+    if ((!this.#fitRoom || !label) && !this.#active) return; // the rule never ran: nothing to undo
+    const base = this.#base.base(own);
+    if (!this.#fitRoom || !label) {
+      this.#active = false;
+      this.#base.reset();
+      if (!rectEq(base, own)) this.setWndRect(base, false); // the rule is off: the rect the control had without it
+      if (this.state.get().fitFont !== null) this.state.patch({ fitFont: null });
+      return;
+    }
+    this.#active = true;
+    const plan = planLabel(
+      this.state.get().text,
+      rectWidth(base),
+      CHECK_LABEL_X,
+      roomOf(this, base).right,
+    );
+    const next: Rect = { ...base, r: base.l + plan.w };
+    this.#base.applied(next);
+    if (!rectEq(next, own)) this.setWndRect(next, false);
+    this.state.patch({ fitFont: plan.fits ? null : plan.font });
   }
 
   // ---- API (CWndButton) ---------------------------------------------------------------------------------------
@@ -336,6 +394,8 @@ export class Button extends Control<ButtonState> {
   }
 
   override process(now: number): void {
+    // a font finished loading: the label widths changed, so the room rule plans again
+    if (this.#fitRoom && this.#epoch !== textMetricsEpoch.get()) this.refit();
     // the highlight is off while a shortcut is dragged (no pointer event announces the start of a drag)
     if (this.state.get().hover && this.env.wm.isDraggingShortcut())
       this.state.patch({ hover: false });

@@ -417,6 +417,8 @@ export abstract class WndBase {
   onLButtonUp?(pt: Point, info: PointerInfo): void;
   onLButtonDblClk?(pt: Point, info: PointerInfo): void;
   onRButtonDown?(pt: Point, info: PointerInfo): void;
+  /** `OnRButtonDblClk(point)`: the second right press inside the double-click box (the first one reached `onRButtonDown`). */
+  onRButtonDblClk?(pt: Point, info: PointerInfo): void;
   onRButtonUp?(pt: Point, info: PointerInfo): void;
   onMouseMove?(pt: Point, info: PointerInfo): void;
   /** The pointer entered / left this window (hover; buttons highlight on it). */

@@ -69,6 +69,32 @@ export function layoutBrackets(rect: ScreenRect, flying: boolean, red: boolean):
   }));
 }
 
+// ---- render-env (doc 41 §19.7, task render-env; WndWorld.cpp:2886-2896 and 3322-3338)
+/**
+ * The corners of the SELECTED guild-house furniture (`GuildHouse->m_dwSelectedObjID`, a ctrl): `RenderFocusObj` draws them with the GROUND offsets but
+ * the FLIGHT atlas (`icon_flighttargetb.inc`, `m_texTargetFly`): the red picture (base 8) while the mode is RESET (`GUILDHOUSE_PCKTTYPE_RESET`), else
+ * the white one (base 0). The BFIX1 #001 rotations apply unchanged. While the own player flies the general flight rule applies first (`IsFly()` is
+ * tested before the furniture: flight offsets, white; unreachable inside a guild house). The `ARGB(100, 255, 0, 0)` colour argument is unused by
+ * `RenderFocusObj`.
+ */
+export function layoutFurnitureBrackets(
+  rect: ScreenRect,
+  red: boolean,
+  flying = false,
+): SpriteItem[] {
+  if (flying) return layoutBrackets(rect, true, false);
+  const first = red ? RED_CORNERS : WHITE_CORNERS;
+  return bracketPositions(rect, false).map(([x, y], i) => ({
+    kind: 'sprite',
+    atlas: TARGET_FLY_ATLAS,
+    index: first,
+    x: Math.trunc(x),
+    y: Math.trunc(y),
+    alpha: 255,
+    rotate: CORNER_TURNS[i] ?? 0,
+  }));
+}
+
 /** What the brackets of a frame need: the target state and the projected bound rect of an object (`null` = not on screen). */
 export interface BracketInput {
   readonly targets: TargetState | null;

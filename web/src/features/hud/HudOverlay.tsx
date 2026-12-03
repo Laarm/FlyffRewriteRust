@@ -96,7 +96,7 @@ export function HudOverlay({ hud, viewport, scale }: HudOverlayProps) {
           whiteSpace: 'pre',
           transformOrigin: '0 0',
           transform: `scale(${String(f)})`,
-          color: `rgba(250,250,255,${(Math.min(255, a) / 255).toFixed(3)})`,
+          color: `rgba(${String((c.color >>> 16) & 0xff)},${String((c.color >>> 8) & 0xff)},${String(c.color & 0xff)},${(Math.min(255, a) / 255).toFixed(3)})`,
           textShadow: outline(2, `rgba(32,96,208,${(Math.min(255, a) / 255).toFixed(3)})`),
         };
         return (

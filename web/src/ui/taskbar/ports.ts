@@ -6,9 +6,15 @@ import type { Shortcut } from '../dnd/shortcut';
 /** What a slot looks like when it is painted: an icon (VFS path of the exact form), a stack count, a cooldown. */
 export interface SlotIcon {
   readonly path: string;
-  /** The number drawn at the bottom right (items with `dwPackMax > 1`: the total of that item in the inventory). */
+  /**
+   * The number drawn at the bottom right (items with `dwPackMax > 1`: the total of that item in the inventory, also when it is 1). The window
+   * compares it at every `process`: nobody has to announce a change.
+   */
   readonly count?: number;
-  /** The cooldown group of an item / the reuse delay of a skill: absolute `host.now()` ms. */
+  /**
+   * The cooldown group of an item / the reuse delay of a skill / a lord skill / the escape motion: absolute `host.now()` ms. A port may keep
+   * answering a cool-down that is over; the window draws a radar only while `now < endMs` (`dwEnd > dwCur`) and repaints at the start and the end.
+   */
   readonly cooldown?: { readonly startMs: number; readonly endMs: number } | null;
 }
 
@@ -130,7 +136,10 @@ export interface TaskbarPorts {
   messageFmt?(tid: number, ...args: string[]): void;
   /** `IsSMMode(SM_ACTPOINT)`: the queue costs no action points (no AP shade, no lamp). */
   actionPointsFree?(): boolean;
-  /** Something on the bar changes by itself (a cool-down runs): the window repaints about ten times a second while this is `true`. */
+  /**
+   * Something on the bar that is NOT a cell's `slotIcon` changes by itself: the window repaints about ten times a second while this is `true`.
+   * The radars of the shown cells need no answer here (the window sees their `cooldown` and sweeps and ends them itself).
+   */
   animating?(): boolean;
   /** The text of the action-queue tooltip (`ap` points, `cost` of the slot under the pointer, 0 for the first slot). */
   queueTooltip?(ap: number, slot: number, cost: number): string | null;

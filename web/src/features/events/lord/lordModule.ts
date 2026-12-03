@@ -285,7 +285,7 @@ export function registerLord(fc: FeatureContext): LordFeature {
           );
           break;
         case 'caption':
-          hudOf(ctx).caption(formatTid(fc.texts, e.tid, e.args), e.small, ctx.now());
+          hudOf(ctx).caption(formatTid(fc.texts, e.tid, e.args), e.small, ctx.now(), e.color);
           break;
         case 'need':
           playerData.need(e.id);

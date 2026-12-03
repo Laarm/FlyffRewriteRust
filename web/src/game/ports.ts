@@ -174,6 +174,18 @@ export interface SimBridge {
   blinkPoint(self: Vec3, to: Vec3, range: number): BlinkResult | undefined;
   targetCheck(target: number, range: number, coneCos: number): number | undefined;
   rangePoint(id: number, p: Vec3, r: number): boolean | undefined;
+  // ---- render-trails (task render-trails, WP-REND-31)
+  /**
+   * `SimWorld.sample_force_path`: the sword-trail edge points of the mover's whole swing as `[n, e1 x y z, e2 x y z, ...]` (model space,
+   * three.js convention). `grip` 0 right hand, 1 left hand, 2 shield, 3 knuckle; `force` = the weapon's two force points, LEFT-HANDED.
+   * `undefined` without the export or when the call threw. Optional so that no test fake has to carry it.
+   */
+  forcePath?(
+    id: number,
+    grip: number,
+    hitSlow: boolean,
+    force: readonly [number, number, number, number, number, number],
+  ): Float32Array | undefined;
   /** Cap C: a second request in the same iteration returns the previous result without a call. */
   cameraCheckBound(eye: Vec3, lookAt: Vec3): CameraBound;
 

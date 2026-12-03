@@ -18,6 +18,11 @@
 //    equipment change, the assembly is a function of the state).
 //  * the own (active) player and the other movers use different branches of the cap/hat block (inventory vs the
 //    `m_aEquipInfo` table): `activeMover` selects them.
+//  * `CModelObject::LoadElement` (ModelObject.cpp:636-641) refuses `PARTS_RIDE` and every part from `PARTS_LOWER2` (16) to
+//    `PARTS_BULLET` (25): the necklace, the rings, the earrings, the property slot and the arrows never become an element of the
+//    model (they are icons of the inventory slots); the ride is drawn by the ride code (`rides.ts`). `hasPartModel` is that rule
+//    and the second pass applies it to every item before the load (BFIX3 jewelry-render: before it, a worn ring, earring,
+//    necklace or quiver of arrows loaded its dropped-item model into the skeleton's root, at the character's feet).
 
 import {
   MAX_HUMAN_PARTS,
@@ -32,9 +37,12 @@ import {
   PARTS_HAND,
   PARTS_HAT,
   PARTS_HEAD,
+  PARTS_BULLET,
+  PARTS_LOWER2,
   PARTS_LOWER_BODY,
   PARTS_LWEAPON,
   PARTS_MASK,
+  PARTS_RIDE,
   PARTS_RWEAPON,
   PARTS_SHIELD,
   PARTS_UPPER_BODY,
@@ -139,6 +147,15 @@ export interface Assembly {
   visibleSlots(): number[];
 }
 
+/**
+ * `false` for the parts `CModelObject::LoadElement` refuses (ModelObject.cpp:636-641): `PARTS_RIDE` and `PARTS_LOWER2` ..
+ * `PARTS_BULLET` (16..25: necklace, rings, earrings, property, arrows). A worn item of such a part has no element.
+ */
+export function hasPartModel(slot: number): boolean {
+  if (slot === PARTS_RIDE) return false;
+  return slot < PARTS_LOWER2 || slot > PARTS_BULLET;
+}
+
 const present = (e: EquipEntry | undefined): e is EquipEntry =>
   e !== undefined && !isNullId(e.itemId);
 const expired = (e: EquipEntry): boolean => (e.flag & ITEM_FLAG_EXPIRED) !== 0;
@@ -212,7 +229,8 @@ export function assembleParts(input: AssemblyInput, reg: PartRegistry): Assembly
   for (let i = 0; i < MAX_HUMAN_PARTS; i++) {
     if (i === PARTS_HAIR || i === PARTS_HEAD) continue;
     const it = effective(i);
-    if (it && (ifParts || isWeaponSlot(i))) {
+    // `LoadElement` fails for the ride and the parts 16..25: the item is worn (it counts for stats and the inventory) but has no model
+    if (it && hasPartModel(i) && (ifParts || isWeaponSlot(i))) {
       load({
         slot: i,
         role: isWeaponSlot(i) ? 'weapon' : 'item',

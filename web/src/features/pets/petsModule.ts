@@ -34,6 +34,7 @@ import {
   APP_PET_TRANS_EGGS,
 } from '../../gen/defs/resdata';
 import {
+  MMI_BUFFPET_RELEASE,
   MMI_BUFFPET_STATUS,
   MMI_PET_EGG01,
   MMI_PET_FOODMILL,
@@ -793,6 +794,14 @@ function registerPets(fc: FeatureContext): PetsFeature | undefined {
   menu?.registerAction(MMI_PET_RES, openPetRes);
   menu?.registerAction(MMI_PET_EGG01, openTransEggs);
   menu?.registerAction(MMI_BUFFPET_STATUS, toggleBuffStatus);
+  // ---- closure (task ui-closure, WP-CFEAT-50): `MMI_BUFFPET_RELEASE` (WndWorld.cpp:6107-6117): the active vis pet item is used on
+  // the player (`SendDoUseItem(MAKELONG(ITYPE_ITEM, pItem->m_dwObjId), g_pPlayer->GetId())`, part -1); nothing without one
+  menu?.registerAction(MMI_BUFFPET_RELEASE, () => {
+    const item = visItem();
+    const self = ctx.entities.self();
+    if (!item || !self) return;
+    inv.senders.doUseItem(item.objId, self.objId, -1);
+  });
   menu?.registerAction(MMI_RENAME_CANCEL, () => {
     senders.clearPetName();
   });

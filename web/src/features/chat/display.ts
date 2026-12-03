@@ -63,7 +63,7 @@ export interface DisplayEnv {
   readonly selfName: string;
   readonly worldId: number;
   readonly speaker: (objId: number) => SpeakerView | undefined;
-  /** `ignoreNpcDialogue` (`__IGNORE_NPC_DIALOGUE`). */
+  /** `ignoreNpcDialogue` (`__IGNORE_NPC_DIALOGUE`): the option as the game sees it, i.e. already false while `features.ignore_npc_dialogue` is off (`effectiveIgnoreNpcDialogue`). */
   readonly ignoreNpcDialogue: boolean;
 }
 

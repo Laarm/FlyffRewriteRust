@@ -11,6 +11,14 @@ export {
   modifierGateOpen,
   shouldPreventDefault,
 } from './keymap';
+// ---- options (task ui-options, WP-INPUT-18): the rebinding data model, fullscreen and the help text
+export { buildKeymap, DEFAULT_KEYMAP, KEYMAP_KEY, LOCKED_ACTIONS } from './keymapModel';
+export type { Keymap, KeymapConflict, KeymapFile, KeymapProblem } from './keymapModel';
+export { createKeymapStore } from './keymapStore';
+export type { KeymapEdit, KeymapStore } from './keymapStore';
+export { createFullscreen, fullscreenOf, setFullscreen } from './fullscreen';
+export type { FullscreenController } from './fullscreen';
+export { NON_CAPTURABLE_KEYS, nonCapturableKeysText } from './helpText';
 export { KeyState } from './keys';
 export type { KeyCode, Modifiers } from './keys';
 export { InputRouter } from './router';

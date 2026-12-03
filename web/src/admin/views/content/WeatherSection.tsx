@@ -1,6 +1,7 @@
-// World & Content -> Rates & events -> Weather (Plan/25 section 7.1; MAY, phase-gated on WP-GM-30): whether a weather effect is on, and the
-// controls to clear it or let it rain or snow in a world. Until the weather service exists (`weather.control` is false) the controls are
-// disabled and the section says which work package it waits for; the state is always shown.
+// World & Content -> Rates & events -> Weather (Plan/25 section 7.1; WP-GM-30): whether a weather effect is on, and the
+// controls to clear it or let it rain or snow in a world. The server answers `weather.control = true` since WP-GM-30; against an
+// older server (`weather.control` is false) the controls stay disabled and the section says which work package it waits for;
+// the state is always shown.
 import { useEffect, useState } from 'react';
 import { runConfirmed } from '../../app/mutate';
 import { Button, Field, NeedsFeature, Select } from '../../components';

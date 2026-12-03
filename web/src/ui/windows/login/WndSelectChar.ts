@@ -66,6 +66,8 @@ interface PreviewEntry {
   readonly idPlayer: number;
   readonly handle: PreviewHandleLike;
   subject: unknown;
+  /** The selection the handle was told last: a slot is told only when it CHANGES (each change starts a motion chain). */
+  selected: boolean;
 }
 
 export class WndSelectChar extends WndNeuz {
@@ -172,7 +174,10 @@ export class WndSelectChar extends WndNeuz {
     if (entry && entry.idPlayer !== slot.idPlayer) this.#closePreview(i);
     const current = this.#entries[i] ?? null;
     if (current) {
-      current.handle.setSelected(selected);
+      if (current.selected !== selected) {
+        current.selected = selected;
+        current.handle.setSelected(selected);
+      }
       if (current.subject !== slot.subject) {
         current.subject = slot.subject;
         current.handle.setSubject(slot.subject);
@@ -187,7 +192,9 @@ export class WndSelectChar extends WndNeuz {
       subject: slot.subject,
       selected,
     });
-    if (handle) this.#entries[i] = { idPlayer: slot.idPlayer, handle, subject: slot.subject };
+    if (handle) {
+      this.#entries[i] = { idPlayer: slot.idPlayer, handle, subject: slot.subject, selected };
+    }
   }
 
   #closePreview(i: number): void {

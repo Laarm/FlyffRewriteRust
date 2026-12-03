@@ -54,7 +54,7 @@ export interface ClientFeatures {
   hide_fashion: boolean;
   /** option to hide pets and make them untargetable (ServerCommon.h:39 __HIDE_PETS) */
   hide_pets: boolean;
-  /** option to hide NPC speech (ServerCommon.h:41 __IGNORE_NPC_DIALOGUE) */
+  /** option to hide NPC speech: true offers the option "ignore NPC dialogue" (default off) and honours it; false hides the option and an NPC always speaks (the define adds the option, its check box and the two tests in OnChat) (ServerCommon.h:41 __IGNORE_NPC_DIALOGUE) */
   ignore_npc_dialogue: boolean;
   /** block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block (ServerCommon.h:42 __IMPROVED_BLOCK_CALCULATION) */
   improved_block_calculation: boolean;
@@ -84,7 +84,7 @@ export interface ClientFeatures {
   new_skill_attribute: boolean;
   /** arrows, charms, posters not consumed (ServerCommon.h:59 __NO_ARROWS_POSTER) */
   no_arrows_poster: boolean;
-  /** guide pang removed (guide windows not built) (ServerCommon.h:62 __NO_GUIDESYSTEM) */
+  /** RESERVED, nothing to switch (D-024): true is the repack value and what the client always does, the guide pang system is removed; the guide windows (APP_GUIDE, APP_GUIDE_SELECTION, APP_GUIDE_TEXT, APP_INFOPANG, APP_TUTORIAL_VIEW) are not built in v1 (F-256 DROP), so false has nothing to bring back and changes nothing (ServerCommon.h:62 __NO_GUIDESYSTEM) */
   no_guidesystem: boolean;
   /** pets never die (GetLife() = 1) (ServerCommon.h:65 __NO_PET_LIFE) */
   no_pet_life: boolean;
@@ -130,7 +130,7 @@ export interface ClientFeatures {
   teleportation_system: boolean;
   /** colourful character trails (ServerCommon.h:96 __TRAILS) */
   trails: boolean;
-  /** centred taskbar menu (ServerCommon.h:97 __UPDATE_TASKBAR) */
+  /** RESERVED, no visible effect (D-024): the define places the start menu at the left edge of the taskbar window, without it at x = 0 for the taskbar position (the original fixes m_nPosition = TASKBAR_BOTTOM and the taskbar is the full device width), the same place; the rewritten taskbar is always at the bottom, full width, so both values open the menu at x = 0 (ServerCommon.h:97 __UPDATE_TASKBAR) */
   update_taskbar: boolean;
   /** job-coloured level-up SFX (ServerCommon.h:98 __V21_LEVELUP_SFX) */
   v21_levelup_sfx: boolean;
@@ -142,7 +142,7 @@ export interface ClientFeatures {
   fix_get_hp_mp_fp_point: boolean;
   /** stop before a ranged attack; abort when out of range (MoverMove.cpp:233-246, MoverSkill.cpp:3323) (ServerCommon.h:114 __FIX_RANGER_ROLLER) */
   fix_ranger_roller: boolean;
-  /** yo-yo SFX uses the equipped weapon mesh (ServerCommon.h:124 __YOYO_MODEL_FIX) */
+  /** yo-yo SFX uses the equipped weapon mesh: true copies the model of the thrower's right-hand weapon into part 0 of the flying yo-yo effect (CreateSfxYoYo), false keeps the mesh the effect brings (ServerCommon.h:124 __YOYO_MODEL_FIX) */
   yoyo_model_fix: boolean;
 }
 

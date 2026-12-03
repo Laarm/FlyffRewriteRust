@@ -51,6 +51,8 @@ export interface SimWorldOptionalExports {
   blink_point?(v: Float32Array): ArrayLike<number>;
   target_check?(target: number, range: number, coneCos: number): number;
   range_point?(id: number, x: number, y: number, z: number, r: number): boolean;
+  // ---- render-trails (task render-trails, WP-REND-31)
+  sample_force_path?(id: number, grip: number, hit_slow: number, force: Float32Array): Float32Array;
 }
 
 /** The wasm `SimWorld` object as the bridge uses it. */
@@ -139,6 +141,8 @@ export class SimBridgeImpl implements SimBridge {
   private readonly ray = new Float32Array(8);
   private readonly v6 = new Float32Array(6);
   private readonly v7 = new Float32Array(7);
+  /** The two force points of `forcePath` (render-trails). */
+  private readonly f6 = new Float32Array(6);
 
   constructor(private readonly deps: SimBridgeDeps) {
     this.sim = deps.sim;
@@ -576,6 +580,32 @@ export class SimBridgeImpl implements SimBridge {
   rangePoint(id: number, p: Vec3, r: number): boolean | undefined {
     if (!this.has('range_point')) return undefined;
     return this.query('range_point', () => this.sim.range_point?.(id, p[0], p[1], p[2], r));
+  }
+
+  // ---- render-trails (task render-trails, WP-REND-31, Plan/31 section 13.8)
+  /**
+   * `sample_force_path(id, grip, hit_slow, [f1, f2])`: the sword-trail edge points of the mover's whole swing, `[n, e1 x y z, e2 x y z, ...]`
+   * in model space (three.js convention). `force` is `[f1 x y z, f2 x y z]` in LEFT-HANDED object space. `undefined` when this build of the
+   * module has no such export or the call threw (a mover without skeleton or clip answers `[0]`); a category-Q call.
+   */
+  forcePath(
+    id: number,
+    grip: number,
+    hitSlow: boolean,
+    force: readonly [number, number, number, number, number, number],
+  ): Float32Array | undefined {
+    if (!this.has('sample_force_path')) return undefined;
+    const f = this.f6;
+    f.set(force);
+    try {
+      const out = this.query('sample_force_path', () =>
+        this.sim.sample_force_path?.(id, grip, hitSlow ? 1 : 0, f),
+      );
+      // the answer lives in the wasm memory view of the call: copy it before anything else can run
+      return out === undefined ? undefined : Float32Array.from(out);
+    } catch {
+      return undefined;
+    }
   }
 
   cameraCheckBound(eye: Vec3, lookAt: Vec3): CameraBound {

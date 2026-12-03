@@ -25,6 +25,18 @@ export { StubRenderFx } from './fx';
 export type { RenderFx, SfxHandle, SfxOptions } from './fx';
 export { DEFAULT_RENDER_OPTIONS, DRAW_CALL_BUDGET, tierPreset } from './quality';
 export type { QualityTier, RenderOptions } from './quality';
+// ---- render-tiers (task render-tiers, WP-REND-35): the pure rules and the recommendations
+export {
+  diffRenderOptions,
+  effectiveMsaa,
+  POSE_LOD_DISTANCE_M,
+  sanitizeRenderOptions,
+  selectTier,
+  settleTier,
+  TIER_KEYS,
+} from './quality';
+export { classifyGpu, readPlatform, recommendTier, TierRecommender } from './recommend';
+export type { GpuClass, TierAdvice, TierRecommendation } from './recommend';
 export { buildRampLut } from './rampLut';
 export { emptyStats, StatsCollector } from './stats';
 export type { PassName, RenderStats } from './stats';

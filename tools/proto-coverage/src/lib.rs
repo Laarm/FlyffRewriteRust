@@ -10,7 +10,9 @@
 //! `// legacy-send: SendName[, SendName]` in a non-test `*.ts(x)` file of `web/src`; a marker naming no row is an error
 //! (the message names the nearest row); a `todo` row whose milestone is at or below `current_milestone` (or
 //! `--stub-max-milestone`) is a warning before M8 and an error from M8. `--sync-sites` sets `done` on every `todo` row
-//! that has a marker (never the reverse).
+//! that has a marker (never the reverse). A `todo` row that the client never sends on purpose is *waived* in
+//! `proto/legacy/ui_send_waivers.csv` (`send_fn,reason,ref`, ADR-024 "Waived send functions"): it is not due and the
+//! report lists it; a waiver for a row that is not `todo`, that has a marker, that is unknown or has no reason is an error.
 
 pub mod c9;
 pub mod checks;
@@ -32,6 +34,9 @@ pub struct Config {
     pub descriptor: Option<PathBuf>,
     pub index: PathBuf,
     pub sites: PathBuf,
+    /// `proto/legacy/ui_send_waivers.csv`: the send functions the client never sends on purpose (rule C9); a missing
+    /// file means no waivers.
+    pub waivers: PathBuf,
     /// Root of the `.proto` sources (for `file:line`).
     pub proto_dir: PathBuf,
     /// The client sources scanned for `// legacy-send:` markers (rule C9); a missing directory skips the rule.
@@ -49,6 +54,7 @@ impl Config {
             descriptor: None,
             index: root.join("proto/legacy/legacy_index.csv"),
             sites: root.join("proto/legacy/ui_send_sites.csv"),
+            waivers: root.join("proto/legacy/ui_send_waivers.csv"),
             proto_dir: root.join("proto"),
             web_src: root.join("web/src"),
             out_dir: root.join("target/reports"),
@@ -105,6 +111,17 @@ pub fn scan_markers(cfg: &Config) -> Result<Option<c9::Markers>> {
     c9::scan(&cfg.root, &cfg.web_src).map(Some)
 }
 
+/// Reads `cfg.waivers`; a missing file is no waivers (a fixture root, a tree from before the waiver file).
+pub fn read_waivers(cfg: &Config) -> Result<Vec<csv::Waiver>> {
+    match std::fs::read_to_string(&cfg.waivers) {
+        Ok(text) => {
+            csv::read_waivers(&text).with_context(|| format!("read {}", cfg.waivers.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).with_context(|| format!("read {}", cfg.waivers.display())),
+    }
+}
+
 /// `--sync-sites`: sets `done` on every `todo` row of `ui_send_sites.csv` that has a marker under `web/src` (never the
 /// reverse, the order of the rows is kept) and returns the names that were flipped.
 pub fn sync_sites(cfg: &Config) -> Result<Vec<String>> {
@@ -142,6 +159,7 @@ pub fn run(cfg: &Config) -> Result<Outcome> {
     let opts = checks::Options {
         stub_max: parse_milestone(&stub_max)?,
         markers: scan_markers(cfg)?,
+        waivers: read_waivers(cfg)?,
     };
     let mut checked = checks::run_all(&model, &index, &sites, &opts);
 

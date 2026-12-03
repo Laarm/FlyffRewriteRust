@@ -17,7 +17,11 @@ export interface BoneHost {
   /** The pose of a mover for this frame; `false` for an unknown mover. */
   read(id: number, out: MoverPoseFrame): boolean;
   /** The skeleton of a mover's visual, `null` while it loads or when the mover has none. */
-  skeletonOf(id: number): Pick<SkeletonRender, 'bindTM' | 'boneCount'> | null;
+  skeletonOf(
+    id: number,
+  ):
+    | (Pick<SkeletonRender, 'bindTM' | 'boneCount'> & Partial<Pick<SkeletonRender, 'special'>>)
+    | null;
 }
 
 /** `FLOATS_PER_MATRIX` of the palette: one 3x4 row-major block per bone. */
@@ -40,6 +44,13 @@ export class BoneSource {
     boneFromPalette(skel, b, this.pal, boneOut);
     worldOut.copy(f.world);
     return true;
+  }
+
+  /** The bone index of a hand of mover `id` (`GetRHandIdx` / `GetLHandIdx`: the special bones `r_hand` / `l_hand`), `-1` without a skeleton (render-trails, WP-REND-33). */
+  handBone(id: number, hand: 0 | 1): number {
+    const sp = this.host.skeletonOf(id)?.special;
+    const b = sp === undefined ? -1 : hand === 0 ? sp.r_hand : sp.l_hand;
+    return typeof b === 'number' ? b : -1;
   }
 
   /** `world * bone[b] * local`, all LH, into `out`. */

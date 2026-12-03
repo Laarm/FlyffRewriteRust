@@ -4,6 +4,12 @@
 //! too, with `layer = None`). The data fingerprint is `xxh3_128` over the records sorted by path
 //! (`path`, `layer`, `size`, `mtime_ns`) plus the loader version, so any edit of a source file or an
 //! `overrides/` change moves it. `flyff-assets` keys the `data-bundles` derived kind on it.
+//!
+//! With `assets.fingerprint_mode = "content"` (WP-WEB-23) the VFS is content-stamped
+//! ([`Vfs::stamp_content`]) and a record carries the `xxh3_64` of the file bytes: the layer byte is then `0x81`
+//! (Resource) or `0x82` (Override) followed by the hash, and `size` and `mtime_ns` are not hashed, so a copy of
+//! the tree with other mtimes gives the same fingerprint. The two forms cannot be confused (the layer bytes
+//! differ); a missing or an unstamped record keeps the stat bytes exactly as before.
 
 use crate::index::{Layer, Vfs};
 use crate::text::SourceEncoding;
@@ -23,6 +29,9 @@ pub struct SourceRecord {
     pub mtime_ns: i64,
     /// The detected text encoding, when the file was decoded as text.
     pub encoding: Option<SourceEncoding>,
+    /// `xxh3_64` of the file bytes when the VFS is content-stamped and the file was stamped ([`Vfs::stamp_content`]);
+    /// `None` for a missing or an unstamped file.
+    pub content: Option<u64>,
 }
 
 impl SourceRecord {
@@ -34,6 +43,7 @@ impl SourceRecord {
             size: 0,
             mtime_ns: 0,
             encoding: None,
+            content: None,
         }
     }
 }
@@ -48,8 +58,9 @@ impl fmt::Display for Fingerprint {
     }
 }
 
-/// `xxh3_128` over the sorted `(path, layer, size, mtime_ns)` tuples plus `loader_version`. The result
-/// does not depend on the order of `records`.
+/// `xxh3_128` over the sorted `(path, layer, size, mtime_ns)` tuples plus `loader_version`; a record with a content
+/// hash contributes `(path, 0x81 | 0x82, hash)` instead (see the module doc). The result does not depend on the
+/// order of `records`.
 pub fn data_fingerprint<'a>(
     records: impl IntoIterator<Item = &'a SourceRecord>,
     loader_version: u32,
@@ -60,13 +71,24 @@ pub fn data_fingerprint<'a>(
     for r in sorted {
         h.update(r.path.as_bytes());
         h.update(&[0]);
-        h.update(&[match r.layer {
-            None => 0,
-            Some(Layer::Resource) => 1,
-            Some(Layer::Override) => 2,
-        }]);
-        h.update(&r.size.to_le_bytes());
-        h.update(&r.mtime_ns.to_le_bytes());
+        match (r.layer, r.content) {
+            (Some(layer), Some(hash)) => {
+                h.update(&[match layer {
+                    Layer::Resource => 0x81,
+                    Layer::Override => 0x82,
+                }]);
+                h.update(&hash.to_le_bytes());
+            }
+            _ => {
+                h.update(&[match r.layer {
+                    None => 0,
+                    Some(Layer::Resource) => 1,
+                    Some(Layer::Override) => 2,
+                }]);
+                h.update(&r.size.to_le_bytes());
+                h.update(&r.mtime_ns.to_le_bytes());
+            }
+        }
     }
     h.update(&loader_version.to_le_bytes());
     Fingerprint(h.digest128())
@@ -86,6 +108,7 @@ impl Vfs {
                     size: e.size,
                     mtime_ns: e.mtime_ns,
                     encoding,
+                    content: e.content,
                 },
             },
         }

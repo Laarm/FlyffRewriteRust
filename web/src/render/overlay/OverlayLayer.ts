@@ -16,9 +16,10 @@ export class OverlayLayer {
   readonly canvas: HTMLCanvasElement;
   readonly renderer: OverlayRenderer;
   readonly #ctx: CanvasRenderingContext2D;
-  readonly #dprCap: number;
+  #dprCap: number;
   #cssW = 0;
   #cssH = 0;
+  #scale = 1;
 
   /** `null` when the browser gives no 2-D context. */
   static create(o: OverlayLayerOptions): OverlayLayer | null {
@@ -50,10 +51,35 @@ export class OverlayLayer {
     this.#cssW = cssW;
     this.#cssH = cssH;
     const scale = Math.max(1, Math.min(dpr, this.#dprCap));
+    this.#scale = scale;
     this.canvas.width = Math.round(cssW * scale);
     this.canvas.height = Math.round(cssH * scale);
     this.#ctx.setTransform(scale, 0, 0, scale, 0, 0);
     this.renderer.resize(cssW, cssH);
+  }
+
+  // ---- render-tiers (task render-tiers, WP-REND-35): `RenderOptions.dprCap` is live
+  /**
+   * The cap of the backing-store scale changed (the world follows `dprCap` through the device; `overlayHost` passes the renderer's value
+   * every frame). Only a different cap clears the size guard of `resize`, so the next `resize` of an UNCHANGED CSS size re-allocates the
+   * backing store; the same cap costs nothing. Values are clamped to [1, 3] like the option.
+   */
+  setDprCap(cap: number): void {
+    const c = Number.isFinite(cap) ? Math.min(3, Math.max(1, cap)) : this.#dprCap;
+    if (c === this.#dprCap) return;
+    this.#dprCap = c;
+    this.#cssW = 0;
+    this.#cssH = 0;
+  }
+
+  /** The cap in force. */
+  get dprCap(): number {
+    return this.#dprCap;
+  }
+
+  /** The scale of the backing store of the last `resize` (backing pixels per CSS pixel); the probe `overlay.scale()` reads it. */
+  get scale(): number {
+    return this.#scale;
   }
 
   dispose(): void {

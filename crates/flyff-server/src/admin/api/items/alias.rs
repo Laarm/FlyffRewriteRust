@@ -1,15 +1,18 @@
 //! `POST /admin/api/grants` (Plan/23 §8.3, WP-GM-27; 25 §0.4): the thin alias of grants v2 for one recipient, kept for
-//! the rescue page, the scripts of operators and `flyff grant`. The body is
-//! `{character, item_id?, count?, gold?, note?}` (`character` is a name or an id); exactly one of `item_id` and
-//! `gold` is given; the answer is `{id}`, the id of the `pending_grants` row (`source = "admin_api"`), delivered at
-//! the next enter-world and by the poll once WP-ECON-09 installs the delivery.
+//! the rescue page, the scripts of operators and `flyff grant` (its online mode). The body is
+//! `{character, item_id?, count?, gold?, note?, via?}` (`character` is a name or an id; `via` is only ever `"cli"`);
+//! exactly one of `item_id` and `gold` is given; the answer is `{id}`, the id of the `pending_grants` row
+//! (`source = "admin_api"`, or `"cli"` with `via`). The row is delivered at the next enter-world and, while the
+//! character is online, by the grant poll within `gameplay.grant_poll_s` (P12, PL-055).
+//!
+//! The validation is [`grants::simple`], the one builder shared with the console word and `flyff grant`; the audit
+//! trail is Plan/25 §10.1's: `admin.grant` `requested` (acknowledged before the row is written, else `503
+//! audit_unavailable` and nothing is inserted), then `done` or `failed` with the same `rid`.
 
 use crate::admin::auth::Who;
-use crate::admin::dto::{ItemSpec, KeepUntil};
-use crate::admin::dto_items::ItemIssue;
 use crate::admin::error::{ApiError, ApiResult};
-use crate::admin::grants::{self, NewGrant, ValidateCx};
-use crate::admin::guard::{audit_admin, rank};
+use crate::admin::grants::{self, Simple, ValidateCx};
+use crate::admin::guard::{AuditTrail, rank};
 use crate::admin::ops::AdminOps;
 use axum::Json;
 use axum::body::Bytes;
@@ -34,14 +37,9 @@ struct AliasBody {
     gold: Option<i64>,
     #[serde(default)]
     note: Option<String>,
-}
-
-fn issue_text(issues: &[ItemIssue]) -> String {
-    issues
-        .iter()
-        .map(|i| format!("{}: {}", i.field, i.message))
-        .collect::<Vec<_>>()
-        .join("; ")
+    /// Who sends it: only `"cli"` (`flyff grant` in its online mode) is accepted and makes the row's `source` `cli`.
+    #[serde(default)]
+    via: Option<String>,
 }
 
 /// Resolves a grant target by name or id, with rank protection; returns the character.
@@ -91,66 +89,6 @@ pub(crate) async fn character_of(
     Ok((f.character_id, f.name))
 }
 
-/// Builds the grant row of an alias-shaped request: exactly one of an item (`item_id`, `count`) and `gold`.
-pub(crate) fn alias_grant(
-    cx: &ValidateCx,
-    character: CharacterId,
-    item_id: Option<u32>,
-    count: Option<u32>,
-    gold: Option<i64>,
-    source: &str,
-    note: &str,
-) -> ApiResult<NewGrant> {
-    match (item_id, gold) {
-        (Some(_), Some(_)) => Err(ApiError::invalid("gold", "give an item or penya, not both")),
-        (None, None) => Err(ApiError::invalid("item_id", "give an item or penya")),
-        (Some(item), None) => {
-            let count = u16::try_from(count.unwrap_or(1))
-                .map_err(|_| ApiError::invalid("count", "the count is 1..=9999"))?;
-            let spec = ItemSpec {
-                item_id: item,
-                count,
-                upgrade: 0,
-                element: None,
-                element_level: 0,
-                random_options: Vec::new(),
-                safe: false,
-                piercing: Vec::new(),
-                ultimate_gems: Vec::new(),
-                vis: Vec::new(),
-                pet: None,
-                charged: false,
-                keep_until: KeepUntil::Item,
-                bound: None,
-                text: None,
-                guild_id: None,
-            };
-            let record = cx
-                .record(&spec)
-                .map_err(|issues| ApiError::invalid("item_id", issue_text(&issues)))?;
-            Ok(NewGrant {
-                character,
-                item: Some(record),
-                gold: 0,
-                source: source.to_owned(),
-                note: note.to_owned(),
-            })
-        }
-        (None, Some(g)) => {
-            if !(1..=2_147_483_647).contains(&g) {
-                return Err(ApiError::invalid("gold", "the penya is 1..=2147483647"));
-            }
-            Ok(NewGrant {
-                character,
-                item: None,
-                gold: g,
-                source: source.to_owned(),
-                note: note.to_owned(),
-            })
-        }
-    }
-}
-
 /// `POST /admin/api/grants`.
 pub async fn grants_alias(
     State(ops): State<Arc<AdminOps>>,
@@ -158,38 +96,53 @@ pub async fn grants_alias(
     body: Bytes,
 ) -> ApiResult<Json<serde_json::Value>> {
     let b: AliasBody = super::parse_json(&body)?;
+    let source = match b.via.as_deref() {
+        None => "admin_api",
+        Some("cli") => "cli",
+        Some(_) => {
+            return Err(ApiError::invalid("via", "via is \"cli\" or absent"));
+        }
+    };
     let (character, name) = character_of(&ops, &who, &b.character).await?;
+    let what = match (b.item_id, b.gold) {
+        (Some(_), Some(_)) => {
+            return Err(ApiError::invalid("gold", "give an item or penya, not both"));
+        }
+        (None, None) => return Err(ApiError::invalid("item_id", "give an item or penya")),
+        (Some(item_id), None) => Simple::Item {
+            item_id,
+            count: b.count.unwrap_or(1),
+        },
+        (None, Some(g)) => Simple::Gold(g),
+    };
     let cx = ValidateCx::of(&ops);
     let note = b.note.unwrap_or_default();
-    let row = alias_grant(
-        &cx,
-        character,
-        b.item_id,
-        b.count,
-        b.gold,
-        "admin_api",
-        &note,
-    )?;
+    // the validation above only reads; from here on the trail brackets the write (25 §10.1)
+    let row = grants::simple(&cx, character, what, source, &note)?;
     let item_id = row.item.as_ref().map(|i| i.item_id);
     let (count, gold) = (row.item.as_ref().map(|i| i.count), row.gold);
-    let id = grants::insert(&ops.persist, ops.admin.clock.unix(), row).await?;
-    audit_admin(
-        &ops.audit,
-        "admin.grant",
-        &who,
-        "done",
-        None,
-        json!({
-            "mode": "pending",
-            "route": "grants",
-            "recipients": 1,
-            "character": {"id": character.0, "name": name},
-            "item_id": item_id,
-            "count": count,
-            "gold": gold,
-            "note": note,
-            "grant_id": id,
-        }),
-    )?;
-    Ok(Json(json!({"id": id})))
+    let mut data = json!({
+        "mode": "pending",
+        "route": "grants",
+        "recipients": 1,
+        "character": {"id": character.0, "name": name},
+        "item_id": item_id,
+        "count": count,
+        "gold": gold,
+        "note": note,
+    });
+    if let (Some(via), Some(obj)) = (&b.via, data.as_object_mut()) {
+        obj.insert("via".to_owned(), json!(via));
+    }
+    let trail = AuditTrail::begin(&ops.audit, &who, "admin.grant", None, data)?;
+    match grants::insert(&ops.persist, ops.admin.clock.unix(), row).await {
+        Ok(id) => {
+            trail.done(json!({"grant_id": id}));
+            Ok(Json(json!({"id": id})))
+        }
+        Err(e) => {
+            trail.failed(&e.message);
+            Err(e)
+        }
+    }
 }

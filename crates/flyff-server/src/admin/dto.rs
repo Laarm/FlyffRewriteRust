@@ -728,6 +728,12 @@ pub enum QuestOp {
     Complete,
     /// Remove the quest.
     Remove,
+    /// Remove the quest and start it again (the way to restart a finished quest).
+    Reset,
+    /// Remove every completed quest (the quest id is ignored).
+    RemoveCompleted,
+    /// Remove every quest, active and completed (the quest id is ignored).
+    RemoveAll,
 }
 
 /// An edit of an online character (`POST /admin/api/actions/edit-character`).

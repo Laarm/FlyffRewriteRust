@@ -48,6 +48,7 @@ import {
   POCKET_TAB_NAMES,
 } from './names';
 import { POCKET_COUNT, type PocketActions, type PocketView, type ViewSource } from './ports';
+import { modelViewTrigger } from '../modelview/trigger';
 
 export interface BagExDeps {
   readonly view: ViewSource<PocketView>;
@@ -226,6 +227,11 @@ export class WndBagEx extends WndNeuz {
 
   #delegateOf(i: number): ItemGridDelegate {
     return {
+      // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): a right double click shows the item in the model viewer
+      rightDblClick: modelViewTrigger(
+        this.env,
+        (slot) => this.#view?.pockets[i]?.items[slot]?.itemId,
+      ),
       shortcutOf: (slot) => {
         const item = this.#view?.pockets[i]?.items[slot] ?? null;
         if (!item) return null;

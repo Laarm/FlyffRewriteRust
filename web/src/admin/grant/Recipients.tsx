@@ -2,6 +2,7 @@
 // list of names or ids, and the groups (everybody online, a world, the party of a character, a guild).
 import { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Checkbox, NumberInput, Select, TextArea, TextInput } from '../components';
+import { FloatingLayer } from '../components/FloatingLayer';
 import { useCan } from '../stores/session';
 import { rest } from '../api/rest';
 import type { CharacterListItem, CharacterProfile } from '../gen/dto';
@@ -51,6 +52,7 @@ function Typeahead() {
   const [text, setText] = useState('');
   const [rows, setRows] = useState<readonly CharacterListItem[]>([]);
   const [open, setOpen] = useState(false);
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   useEffect(() => {
     const q = text.trim();
@@ -81,7 +83,7 @@ function Typeahead() {
     setRows([]);
   };
   return (
-    <div className="grant-typeahead">
+    <div className="grant-typeahead" ref={setBox}>
       <TextInput
         role="combobox"
         aria-label={T.recipients.search}
@@ -111,7 +113,17 @@ function Typeahead() {
       />
       {failure && <div className="adm-field__error">{failure}</div>}
       {open && shown.length > 0 && (
-        <ul className="grant-suggest" role="listbox" aria-label={T.recipients.suggestions}>
+        <FloatingLayer
+          as="ul"
+          anchor={box}
+          matchWidth
+          onAnchorHidden={() => {
+            setOpen(false);
+          }}
+          className="grant-suggest"
+          role="listbox"
+          aria-label={T.recipients.suggestions}
+        >
           {shown.map((r) => (
             <li key={r.id} role="option" aria-selected="false">
               <button
@@ -134,7 +146,7 @@ function Typeahead() {
               </button>
             </li>
           ))}
-        </ul>
+        </FloatingLayer>
       )}
     </div>
   );

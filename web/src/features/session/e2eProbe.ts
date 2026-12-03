@@ -6,6 +6,7 @@
 //   boxText()                     the plain text of the standard message box on the screen, `null` when none
 //   countdownText()               the text of the logout countdown window ("Quit after N sec."), `null` when none
 //   editText(app, id, key?)       the text of an edit control (`""` for a password field is NOT hidden: e2e inputs only)
+//   controlText(app, id, key?)    the title text of ANY control of an open window (a static line such as the login status), `null` when absent
 
 import { APP_MESSAGE_TEXT, APP_MESSAGEBOX } from '../../gen/defs/resdata';
 import { LogoutCountdownWnd } from '../../ui/session';
@@ -45,5 +46,9 @@ export function installLobbyE2eProbe(fc: FeatureContext): void {
   addProbeMember(ctx, 'editText', (app: number, id: number, key?: string) => {
     const c = control(app, id, key ?? '');
     return c instanceof EditCtrl ? c.getString() : null;
+  });
+  addProbeMember(ctx, 'controlText', (app: number, id: number, key?: string) => {
+    const c = control(app, id, key ?? '');
+    return c ? c.getTitle() : null;
   });
 }

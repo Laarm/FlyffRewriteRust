@@ -30,10 +30,12 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
   ClampToEdgeWrapping,
+  Color,
+  LinearFilter,
   type Camera,
 } from 'three';
 import { probeCaps, type DeviceCaps, type ProbeOptions } from './gl/caps';
-import { DEFAULT_RENDER_OPTIONS, type RenderOptions } from './quality';
+import { DEFAULT_RENDER_OPTIONS, effectiveMsaa, type RenderOptions } from './quality';
 import { buildRampLut } from './rampLut';
 import type { RGB } from './types';
 
@@ -74,8 +76,17 @@ export interface DeviceOptions extends ProbeOptions {
   readonly options?: RenderOptions;
   /** Keep the drawing buffer readable after the frame (dev pages, screenshots). */
   readonly preserveDrawingBuffer?: boolean;
+  /**
+   * The drawing buffer has an alpha channel and is NOT premultiplied (`alpha: true, premultipliedAlpha: false`): the 3-D previews of the
+   * windows draw into it and `drawImage` the canvas straight into the 2D canvas of a window (`PreviewRenderer`, task charselect-perf). The
+   * game's own canvas is opaque (`alpha: false`), the default.
+   */
+  readonly transparentCanvas?: boolean;
   /** `devicePixelRatio` provider (tests). */
   readonly devicePixelRatio?: () => number;
+  // ---- render-tiers (task render-tiers, WP-REND-35)
+  /** Diagnostics of the device (a multisampled target that could not be created). */
+  readonly log?: (message: string) => void;
 }
 
 const RAMP_VERTEX = /* glsl */ `
@@ -172,6 +183,12 @@ export class RenderDevice {
 
   private readonly probeOptions: ProbeOptions;
   private target: WebGLRenderTarget | null = null;
+  // ---- render-tiers (WP-REND-35)
+  private readonly log: ((message: string) => void) | undefined;
+  /** The sample count of the frame target now (0 = no multisampling): `effectiveMsaa`, or 0 after a target failed to come up. */
+  private samples = 0;
+  /** The `msaa` value for which a multisampled target failed to come up: stay at 0 samples until the option or the context changes. */
+  private msaaFailedFor: number | null = null;
   private readonly rampScene = new Scene();
   private readonly rampCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly rampMaterial: RawShaderMaterial;
@@ -187,6 +204,7 @@ export class RenderDevice {
 
   constructor(canvas: HTMLCanvasElement, opts: DeviceOptions = {}) {
     this.canvas = canvas;
+    this.log = opts.log;
     this.options = opts.options ?? { ...DEFAULT_RENDER_OPTIONS };
     this.dpr =
       opts.devicePixelRatio ??
@@ -196,10 +214,10 @@ export class RenderDevice {
       renderer = new WebGLRenderer({
         canvas,
         antialias: false,
-        alpha: false,
+        alpha: opts.transparentCanvas === true,
         depth: true,
         stencil: false,
-        premultipliedAlpha: true,
+        premultipliedAlpha: opts.transparentCanvas !== true,
         preserveDrawingBuffer: opts.preserveDrawingBuffer === true,
         powerPreference: 'high-performance',
       });
@@ -257,6 +275,7 @@ export class RenderDevice {
       this.isLost = false;
       this.contextRestored++;
       this.target = null;
+      this.msaaFailedFor = null;
       // the new context starts without the extensions: enable them again and update `caps` in place
       Object.assign(this.caps, probeCaps(this.gl, this.probeOptions));
       this.gpuTimer = this.makeTimer();
@@ -320,10 +339,17 @@ export class RenderDevice {
     this.options = options;
     this.setRamp(options.gamma, options.bright, options.contrast);
     this.resize(this.cssW, this.cssH);
+    if (msaaChanged) this.msaaFailedFor = null;
     if (msaaChanged && this.target) {
       this.target.dispose();
       this.target = null;
     }
+  }
+
+  // ---- render-tiers (task render-tiers, WP-REND-35): the multisampled frame target
+  /** The multisample count the frame target has now (`min(msaa, MAX_SAMPLES)`; 0 without multisampling or after a failed target). */
+  get appliedSamples(): number {
+    return this.samples;
   }
 
   // ---- ramp ---------------------------------------------------------------------------------------------
@@ -350,19 +376,56 @@ export class RenderDevice {
 
   private ensureTarget(): WebGLRenderTarget {
     if (!this.target) {
-      this.target = new WebGLRenderTarget(this.bufferWidth, this.bufferHeight, {
-        format: RGBAFormat,
-        type: UnsignedByteType,
-        minFilter: NearestFilter,
-        magFilter: NearestFilter,
-        depthBuffer: true,
-        stencilBuffer: false,
-        generateMipmaps: false,
-        samples: this.options.msaa,
-      });
-      this.target.texture.colorSpace = NoColorSpace;
+      // `effectiveMsaa`: the option clamped to the device (`MAX_SAMPLES`; below 2 there is no multisampling); a size that already failed
+      // once stays at 0 samples until the option changes
+      const wanted =
+        this.msaaFailedFor === this.options.msaa
+          ? 0
+          : effectiveMsaa(this.options.msaa, this.caps.maxSamples);
+      let target = this.makeTarget(wanted);
+      if (wanted > 0 && !this.targetComplete(target)) {
+        // a multisampled target that does not come up: back to plain rendering, once, with one line (the stored option stays)
+        target.dispose();
+        this.log?.(
+          `a ${String(wanted)}x multisampled frame target could not be created: rendering without multisampling`,
+        );
+        this.msaaFailedFor = this.options.msaa;
+        target = this.makeTarget(0);
+        this.samples = 0;
+      } else {
+        this.samples = wanted;
+      }
+      this.target = target;
     }
     return this.target;
+  }
+
+  private makeTarget(samples: number): WebGLRenderTarget {
+    const target = new WebGLRenderTarget(this.bufferWidth, this.bufferHeight, {
+      format: RGBAFormat,
+      type: UnsignedByteType,
+      minFilter: NearestFilter,
+      magFilter: NearestFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      generateMipmaps: false,
+      samples,
+    });
+    target.texture.colorSpace = NoColorSpace;
+    return target;
+  }
+
+  /** Binds `target` (three.js allocates the framebuffer and its renderbuffers) and checks it once: complete and no GL error. */
+  private targetComplete(target: WebGLRenderTarget): boolean {
+    try {
+      const gl = this.gl;
+      gl.getError(); // forget an earlier error: the check is about this target only
+      this.renderer.setRenderTarget(target);
+      const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      return complete && gl.getError() === gl.NO_ERROR;
+    } catch {
+      return false;
+    }
   }
 
   /** Starts a frame: resets the info counters, binds the off-screen target and clears colour+depth. */
@@ -382,6 +445,101 @@ export class RenderDevice {
     this.renderer.sortObjects = sortObjects;
     this.renderer.setRenderTarget(this.ensureTarget());
     this.renderer.render(scene, camera);
+  }
+
+  // ---- render-env (doc 41 §13.2, task render-env): off-screen targets of their own (the projected shadow map)
+  /**
+   * An `R8` colour render target of `size` x `size` without a depth buffer (clamp, linear, no mips), `null` when it cannot be created:
+   * `size` above `MAX_TEXTURE_SIZE`, an incomplete framebuffer or an out-of-memory error (the original creates a 16-bit map and lowers
+   * the shadow option when that fails, Neuz.cpp:340-360).
+   */
+  createR8Target(size: number): WebGLRenderTarget | null {
+    if (size > this.caps.maxTextureSize) return null;
+    let target: WebGLRenderTarget | null = null;
+    try {
+      this.gl.getError(); // forget an earlier error: the check below is about this target only
+      target = new WebGLRenderTarget(size, size, {
+        format: RedFormat,
+        type: UnsignedByteType,
+        internalFormat: 'R8',
+        depthBuffer: false,
+        stencilBuffer: false,
+        minFilter: LinearFilter,
+        magFilter: LinearFilter,
+        wrapS: ClampToEdgeWrapping,
+        wrapT: ClampToEdgeWrapping,
+        generateMipmaps: false,
+      });
+      target.texture.colorSpace = NoColorSpace;
+      this.renderer.setRenderTarget(target); // allocates the texture and the framebuffer
+      const gl = this.gl;
+      const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      const error = gl.getError();
+      if (complete && error === gl.NO_ERROR) return target;
+    } catch {
+      // a thrown allocation counts as a failed creation
+    }
+    target?.dispose();
+    return null;
+  }
+
+  /**
+   * Renders the layers `layers` of `scene` through `camera` into `target` (an off-screen target of its own, not the frame target) without
+   * sorting, then binds the frame target again. The camera's layer mask is replaced for the draw.
+   */
+  renderTo(
+    target: WebGLRenderTarget,
+    scene: Scene,
+    camera: Camera,
+    layers: readonly number[],
+  ): void {
+    camera.layers.disableAll();
+    for (const l of layers) camera.layers.enable(l);
+    this.renderer.sortObjects = false;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(scene, camera);
+    this.renderer.setRenderTarget(this.ensureTarget());
+  }
+
+  /** Clears the colour of `target` to the grey `value` (0..1, alpha 1) and binds the frame target again; the clear colour of the frame is kept. */
+  clearTarget(target: WebGLRenderTarget, value: number): void {
+    const prev = new Color();
+    this.renderer.getClearColor(prev);
+    const alpha = this.renderer.getClearAlpha();
+    this.renderer.setRenderTarget(target);
+    this.renderer.setClearColor(new Color(value, value, value), 1);
+    this.renderer.clear(true, false, false);
+    this.renderer.setClearColor(prev, alpha);
+    this.renderer.setRenderTarget(this.ensureTarget());
+  }
+
+  /**
+   * A frame of `thickness` pixels of the grey `value` around the whole `target`: four scissored clears, no geometry (the 1-pixel white border
+   * that keeps the clamped lookups outside the map white, `_DrawRect(0, 0, 2048, 2048)` of the original).
+   */
+  borderTarget(target: WebGLRenderTarget, value: number, thickness = 1): void {
+    const w = target.width;
+    const h = target.height;
+    const t = thickness;
+    const prev = new Color();
+    this.renderer.getClearColor(prev);
+    const alpha = this.renderer.getClearAlpha();
+    this.renderer.setClearColor(new Color(value, value, value), 1);
+    target.scissorTest = true;
+    for (const [x, y, sw, sh] of [
+      [0, 0, w, t],
+      [0, h - t, w, t],
+      [0, 0, t, h],
+      [w - t, 0, t, h],
+    ] as const) {
+      target.scissor.set(x, y, sw, sh);
+      this.renderer.setRenderTarget(target);
+      this.renderer.clear(true, false, false);
+    }
+    target.scissorTest = false;
+    this.renderer.setRenderTarget(target); // applies the scissor state
+    this.renderer.setClearColor(prev, alpha);
+    this.renderer.setRenderTarget(this.ensureTarget());
   }
 
   /** Draw calls and triangles accumulated since `beginFrame`. */

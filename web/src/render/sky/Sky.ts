@@ -54,6 +54,21 @@ import { skyViewLH, viewCentre } from './skyView';
 import { Weather } from './Weather';
 import type { FallGround, WeatherKind } from './weatherSim';
 
+// ---- render-env (doc 41 §8.6, task render-env)
+/** One layer kind (cylinder or dome) of a continent sky override (`HookRenderSky_Side` / `_Cloud`, WorldEnvironment.cpp 480-620). */
+export interface SkyOverrideLayer {
+  /** 0-2 override textures drawn in this order with `alpha` 0..255 (the `C_sky` / `C_cloud` file of a continent, `weather/` path, lower-case). */
+  readonly entries: readonly { readonly path: string; readonly alpha: number }[];
+  /** 0..1: the share (`w / 255`) of the world layers' weights that stays: 0 hides the world layer (the hook returned TRUE). */
+  readonly worldAlpha: number;
+}
+
+/** The continent sky override of a frame: drawn BEFORE the world layers of its kind (like the hook); sun, moon and flare are not hooked. */
+export interface SkyOverride {
+  readonly side: SkyOverrideLayer;
+  readonly cloud: SkyOverrideLayer;
+}
+
 /** What the sky needs of a frame (Plan/41 sections 8.3, 14). */
 export interface SkyFrame {
   /** Layers of the cylinder and of the cloud dome (the same schedule). */
@@ -69,6 +84,9 @@ export interface SkyFrame {
   readonly active: Vec3LH;
   /** The three.js camera's `matrixWorld.elements` (the snow billboards face the camera). */
   readonly cameraWorld: ArrayLike<number>;
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** The continent sky override (WP-REND-29); absent = the world sky untouched. */
+  readonly override?: SkyOverride;
 }
 
 export interface SkyRenderer {
@@ -167,8 +185,24 @@ export interface SkyProbe {
     readonly tickMs: number;
   };
   readonly textures: Readonly<Record<string, string>>;
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** The continent sky override of the last frame (`drawn` = the texture was resident), `null` = none. */
+  readonly override: {
+    readonly side: SkyOverrideProbe;
+    readonly cloud: SkyOverrideProbe;
+  } | null;
   /** CPU milliseconds of `update` (the last frame and a moving average): the sky's share of the 2 ms scene-update budget. */
   readonly cpuMs: { readonly last: number; readonly avg: number };
+}
+
+/** One layer kind of the override as the probe reports it. */
+export interface SkyOverrideProbe {
+  readonly entries: readonly {
+    readonly path: string;
+    readonly alpha: number;
+    readonly drawn: boolean;
+  }[];
+  readonly worldAlpha: number;
 }
 
 export class SkySystem implements SkyRenderer {
@@ -184,6 +218,10 @@ export class SkySystem implements SkyRenderer {
   private readonly camera = new PerspectiveCamera();
   private readonly cylinder: LayerSlot[] = [];
   private readonly dome: LayerSlot[] = [];
+  // ---- render-env (doc 41 §8.6, task render-env): the continent overrides, drawn before the world layers of their kind
+  private readonly overrideCylinder: LayerSlot[] = [];
+  private readonly overrideDome: LayerSlot[] = [];
+  private overrideProbe: SkyProbe['override'] = null;
   private readonly moon: BodySlot;
   private readonly sun: BodySlot;
   private readonly glow: BodySlot;
@@ -228,8 +266,15 @@ export class SkySystem implements SkyRenderer {
       this.scene.add(mesh);
       return { mesh, material };
     };
-    // draw order: the older layer of a cross-fade first
+    // draw order (pass 1 draws in scene order, depth off): the continent override cylinders, the world cylinders, the override
+    // domes, the world domes, then the bodies - the override comes before the world layers like the hook, every cloud lies over
+    // every sky; within a kind the older layer of a cross-fade first
+    this.overrideCylinder.push(
+      layer(cyl, 'sky-override-cylinder-0'),
+      layer(cyl, 'sky-override-cylinder-1'),
+    );
     this.cylinder.push(layer(cyl, 'sky-cylinder-0'), layer(cyl, 'sky-cylinder-1'));
+    this.overrideDome.push(layer(dome, 'sky-override-dome-0'), layer(dome, 'sky-override-dome-1'));
     this.dome.push(layer(dome, 'sky-dome-0'), layer(dome, 'sky-dome-1'));
     const body = (name: string, blend: BodyBlend): BodySlot => {
       const g = new BufferGeometry();
@@ -340,8 +385,17 @@ export class SkySystem implements SkyRenderer {
       cameraWorld: frame.cameraWorld,
     });
     this.hasLayers = false;
-    for (const s of [...this.cylinder, ...this.dome, this.moon, this.sun, this.glow])
+    for (const s of [
+      ...this.overrideCylinder,
+      ...this.cylinder,
+      ...this.overrideDome,
+      ...this.dome,
+      this.moon,
+      this.sun,
+      this.glow,
+    ])
       s.mesh.visible = false;
+    this.overrideProbe = null;
     this.last = { layers: [], clouds: [], bodyDrawn: false, glowDrawn: false };
     this.flare.hide();
     if (!this.enabled) return;
@@ -357,23 +411,35 @@ export class SkySystem implements SkyRenderer {
     const [cu, cv] = this.cloudOffset();
     const layers: { kind: SkyKind; weight: number; drawn: boolean }[] = [];
     const clouds: { kind: SkyKind; weight: number; drawn: boolean }[] = [];
+    // ---- render-env: the continent override (drawn first) and the share of the world layers that stays
+    const ovr = frame.override;
+    const sideWorld = ovr ? ovr.side.worldAlpha : 1;
+    const cloudWorld = ovr ? ovr.cloud.worldAlpha : 1;
+    if (ovr) {
+      this.overrideProbe = {
+        side: this.drawOverride(this.overrideCylinder, ovr.side, null),
+        cloud: this.drawOverride(this.overrideDome, ovr.cloud, [cu, cv]),
+      };
+    }
     frame.layers.layers.forEach((l, i) => {
-      const w = l.weight / 255;
+      // `fAlphaEX`: trunc(weight * w / 255) of the world layers (the epsilon keeps exact products exact)
+      const sideWeight = sideWorld >= 1 ? l.weight : Math.trunc(l.weight * sideWorld + 1e-6);
+      const cloudWeight = cloudWorld >= 1 ? l.weight : Math.trunc(l.weight * cloudWorld + 1e-6);
       const cyl = this.cylinder[i];
       const dom = this.dome[i];
       const skyTex = this.textures.texture(layerPath(paths, 'sky', l.kind));
       const cloudTex = this.textures.texture(layerPath(paths, 'cloud', l.kind));
-      const drawSky = cyl !== undefined && l.weight > 0 && skyTex !== null;
-      const drawCloud = dom !== undefined && l.weight > 0 && cloudTex !== null;
+      const drawSky = cyl !== undefined && sideWeight > 0 && skyTex !== null;
+      const drawCloud = dom !== undefined && cloudWeight > 0 && cloudTex !== null;
       if (cyl && drawSky) {
         cyl.material.uniforms.uMap.value = skyTex;
-        cyl.material.uniforms.uWeight.value = w;
+        cyl.material.uniforms.uWeight.value = sideWeight / 255;
         cyl.mesh.visible = true;
         this.hasLayers = true;
       }
       if (dom && drawCloud) {
         dom.material.uniforms.uMap.value = cloudTex;
-        dom.material.uniforms.uWeight.value = w;
+        dom.material.uniforms.uWeight.value = cloudWeight / 255;
         dom.material.uniforms.uUvOffset.value.set(cu, cv);
         dom.mesh.visible = true;
         this.hasLayers = true;
@@ -419,6 +485,30 @@ export class SkySystem implements SkyRenderer {
       frame.camera.pos,
       viewCentre(frame.camera.pos, frame.camera.lookAt, 30),
     );
+  }
+
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** Draws the override entries of one layer kind on its slots (at most two); a texture that is not resident is skipped. */
+  private drawOverride(
+    slots: LayerSlot[],
+    layer: SkyOverrideLayer,
+    scroll: readonly [number, number] | null,
+  ): SkyOverrideProbe {
+    const entries: { path: string; alpha: number; drawn: boolean }[] = [];
+    layer.entries.slice(0, slots.length).forEach((e, i) => {
+      const slot = slots[i];
+      const alpha = Math.min(255, Math.max(0, Math.trunc(e.alpha)));
+      const tex = alpha > 0 ? this.textures.texture(e.path) : null;
+      if (slot && tex) {
+        slot.material.uniforms.uMap.value = tex;
+        slot.material.uniforms.uWeight.value = alpha / 255;
+        if (scroll) slot.material.uniforms.uUvOffset.value.set(scroll[0], scroll[1]);
+        slot.mesh.visible = true;
+        this.hasLayers = true;
+      }
+      entries.push({ path: e.path, alpha, drawn: tex !== null });
+    });
+    return { entries, worldAlpha: layer.worldAlpha };
   }
 
   private placeQuad(slot: BodySlot, cornersLh: Float32Array, tex: Texture): void {
@@ -469,6 +559,7 @@ export class SkySystem implements SkyRenderer {
         tickMs: this.weather.tickMs,
       },
       textures: this.textures.states(),
+      override: this.overrideProbe,
       cpuMs: { last: this.updateMs, avg: this.updateMsAvg },
     };
   }
@@ -481,7 +572,13 @@ export class SkySystem implements SkyRenderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    for (const s of [...this.cylinder, ...this.dome]) s.material.dispose();
+    for (const s of [
+      ...this.overrideCylinder,
+      ...this.cylinder,
+      ...this.overrideDome,
+      ...this.dome,
+    ])
+      s.material.dispose();
     for (const s of [this.moon, this.sun, this.glow]) s.material.dispose();
     for (const g of this.geometries) g.dispose();
     this.weather.dispose();

@@ -155,6 +155,8 @@ export class Terrain {
   private started = false;
   /** The camera of the last `update` (a land that activates between two updates gets its levels from it). */
   private lastCamera: Vec3LH | null = null;
+  // ---- render-tiers (WP-REND-35)
+  private rangesNow: readonly [number, number, number] | null = null;
 
   constructor(private readonly deps: TerrainDeps) {
     const w = deps.world;
@@ -755,6 +757,11 @@ export class Terrain {
     this.lastRebuildMs += performance.now() - t0;
   }
 
+  /** The LOD ranges `[R1, R2, R3]` (world units) of the last `update`, `null` before the first: the probe `render.quality().applied.terrainRanges`. */
+  get appliedRanges(): readonly [number, number, number] | null {
+    return this.rangesNow;
+  }
+
   /**
    * One drawn frame: streaming around `active` (the player, LH world position), drawing around `camera`.
    * `nowMs` is `performance.now()`.
@@ -767,6 +774,7 @@ export class Terrain {
     this.streamer.update({ x: active[0], z: active[2] }, nowMs);
     const opts = this.deps.options();
     const ranges = levelRanges(opts.terrainView, this.mpu, this.indoor);
+    this.rangesNow = ranges;
     const camLand = landOf(camera[0], camera[2], this.mpu);
     const r = visibilityRadius(this.mpu);
     const drawn: LandEntity[] = [];

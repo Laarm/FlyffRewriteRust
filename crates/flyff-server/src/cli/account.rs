@@ -617,7 +617,9 @@ pub async fn run_ops(admin: &AccountAdmin, op: &Op, by: &str) -> Result<Done, Cl
     .map_err(|e| offline_failure(&e))
 }
 
-fn http_failure(r: &Reply) -> CliFailure {
+/// The exit code and message of a refused or failed answer of the admin API (12 §5.5): 400 is 1, 404 and 409 are 2,
+/// 401 and 403 are 4, every other status is 3. Shared by `flyff grant`.
+pub(super) fn http_failure(r: &Reply) -> CliFailure {
     let code = match r.status {
         400 => 1,
         404 | 409 => 2,
@@ -730,13 +732,18 @@ pub fn run_online(client: &AdminClient, op: &Op) -> Result<Done, CliFailure> {
 
 // ---- the command -----------------------------------------------------------------------------------------------
 
-struct Setup {
-    home: PathBuf,
-    cfg: Config,
-    env: Env,
+/// The home, the loaded configuration and the environment of a command (also read by `flyff grant`).
+pub(super) struct Setup {
+    /// The runtime home.
+    pub(super) home: PathBuf,
+    /// The configuration of the home.
+    pub(super) cfg: Config,
+    /// Salt, time zone and now.
+    pub(super) env: Env,
 }
 
-fn setup(cli: &Cli) -> Result<Setup, ExitStatusCode> {
+/// Loads the configuration of `cli`'s home (the errors are printed, the exit code is the result).
+pub(super) fn setup(cli: &Cli) -> Result<Setup, ExitStatusCode> {
     let home = home_of(cli)?;
     let loaded = match config::load(&home, &overrides_of(cli), &env_pairs(), &[]) {
         Ok(l) => l,
@@ -795,6 +802,23 @@ pub fn run_with(cli: &Cli, cmd: &AccountCmd, term: &mut dyn Terminal) -> ExitSta
     }
 }
 
+/// The client of the running server's admin API: the address the server wrote to `data/admin.addr` (`--bind`, `:0`),
+/// else `net.bind`, reached through loopback; the token is read from `data/admin.token` when present (12 §5.5). The
+/// one plumbing of every online mode (`flyff account`, `flyff grant`).
+pub(super) fn admin_client(st: &Setup) -> Result<AdminClient, CliFailure> {
+    let data_dir = st.cfg.resolve_paths(&st.home).data;
+    let announced = std::fs::read_to_string(data_dir.join(crate::admin::ADMIN_ADDR_FILE))
+        .ok()
+        .and_then(|t| loopback_addr(t.trim()));
+    let Some(addr) = announced.or_else(|| loopback_addr(&st.cfg.net.bind)) else {
+        return Err(CliFailure {
+            code: 3,
+            message: format!("net.bind '{}' is not an address", st.cfg.net.bind),
+        });
+    };
+    Ok(AdminClient::new(addr, &data_dir))
+}
+
 fn execute(st: &Setup, op: &Op) -> Result<Done, CliFailure> {
     let persist_cfg = st.cfg.persistence();
     match flyff_db::open(&persist_cfg, &st.home) {
@@ -839,18 +863,7 @@ fn execute(st: &Setup, op: &Op) -> Result<Done, CliFailure> {
         }
         Err(e) if e.kind == DbErrorKind::Locked => {
             // a running server holds the lock: talk to its admin API on loopback
-            let data_dir = st.cfg.resolve_paths(&st.home).data;
-            // the running server wrote the address it really listens on (`--bind`, `:0`); else `net.bind`
-            let announced = std::fs::read_to_string(data_dir.join(crate::admin::ADMIN_ADDR_FILE))
-                .ok()
-                .and_then(|t| loopback_addr(t.trim()));
-            let Some(addr) = announced.or_else(|| loopback_addr(&st.cfg.net.bind)) else {
-                return Err(CliFailure {
-                    code: 3,
-                    message: format!("net.bind '{}' is not an address", st.cfg.net.bind),
-                });
-            };
-            run_online(&AdminClient::new(addr, &data_dir), op)
+            run_online(&admin_client(st)?, op)
         }
         Err(e) => Err(CliFailure {
             code: 3,

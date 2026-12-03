@@ -35,6 +35,9 @@ import { CameraDriver, TELESCOPE_NOTICE_COLOR } from './camera/cameraControls';
 import { LocalCommands } from './commands';
 import { installBrowserGuards } from './guards';
 import { KeyState, type KeyCode } from './keys';
+// ---- options (task ui-options, WP-INPUT-18)
+import { KeyAction } from './keymap';
+import { DEFAULT_KEYMAP, type Keymap } from './keymapModel';
 import {
   PointerController,
   WorldMouse,
@@ -175,7 +178,13 @@ export interface InputDebug {
   setTime(ms: number | null): void;
 }
 
-const MOVE_KEYS: readonly KeyCode[] = ['KeyW', 'KeyS', 'KeyA', 'KeyD'];
+/** The four movement actions: their codes (effective keymap) end the auto-attack when pressed. */
+const MOVE_ACTIONS = [
+  KeyAction.Forward,
+  KeyAction.Backward,
+  KeyAction.TurnLeft,
+  KeyAction.TurnRight,
+] as const;
 
 export function createInput(rawDeps: InputDeps): InputInstance {
   const notices: { text: string; color: number; style: number }[] = [];
@@ -212,6 +221,8 @@ export function createInput(rawDeps: InputDeps): InputInstance {
       flying: () => deps.self()?.flying === true,
       guildWarMap: () => deps.hooks?.guildWarMap?.() ?? false,
       targetSave: () => deps.features()?.targetsave !== false,
+      // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+      isPlayer: (id) => kindOf(id)?.isPlayer === true,
     },
     {
       // `SendSetTarget(target, clear)`: the claim on a target (kill-steal protection) and the party-skill target
@@ -225,6 +236,8 @@ export function createInput(rawDeps: InputDeps): InputInstance {
         const q = deps.hooks?.questDestination;
         if (q?.active() === true) q.clear();
       },
+      // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+      gmFocus: (id) => deps.hooks?.gmFocus?.(id),
     },
   );
   const commands = new LocalCommands({
@@ -240,12 +253,15 @@ export function createInput(rawDeps: InputDeps): InputInstance {
   const autorun = new AutoRun();
   const camera = new BackCamera(deps.random ? { random: deps.random } : {});
 
-  const movementHeld = (): boolean => !deps.chat.isFocused() && keys.anyHeld(MOVE_KEYS);
+  const keymap = (): Keymap => deps.keymap?.() ?? DEFAULT_KEYMAP;
+  const moveKeys = (): KeyCode[] => MOVE_ACTIONS.flatMap((a) => keymap().codes(a));
+  const movementHeld = (): boolean => !deps.chat.isFocused() && keys.anyHeld(moveKeys());
   const driver = new CameraDriver({
     camera,
     mouse,
     keys,
     options: () => deps.options(),
+    keymap,
     subject: (view) => deps.cameraSubject(view),
     focusPos: () => {
       const f = holder.core?.targeting.focus ?? null;
@@ -293,6 +309,7 @@ export function createInput(rawDeps: InputDeps): InputInstance {
     charge,
     gwTab: new GuildWarTab(),
     notify,
+    keymap,
     get attack(): AttackController {
       if (!attackProxy.ctl) throw new Error('the attack controller is not built yet');
       return attackProxy.ctl;
@@ -321,6 +338,7 @@ export function createInput(rawDeps: InputDeps): InputInstance {
   const router = new InputRouter({
     keys,
     mode: () => deps.mode(),
+    keymap,
     windows: deps.windows,
     focusChat: () => deps.chat.focusInput(),
     ...(deps.hooks?.statConfirm ? { statConfirm: deps.hooks.statConfirm } : {}),
@@ -329,7 +347,7 @@ export function createInput(rawDeps: InputDeps): InputInstance {
     onEscapeDown: () => core.flight.onEscapeDown(clock()) || tick.deploy.escape(),
     onGameKeyDown: (code) => {
       core.skill.onKeyDown(); // `m_SkillTimerStop = FALSE` (a held skill key casts once per second)
-      if (MOVE_KEYS.includes(code)) targeting.onMovementKeyDown();
+      if (moveKeys().includes(code)) targeting.onMovementKeyDown();
     },
     onGameKeyUp: (code, mods) => {
       tick.onKeyUp(code, mods);

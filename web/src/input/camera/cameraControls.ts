@@ -13,6 +13,9 @@
 
 import type { CameraState, Vec3LH } from '../../render/types';
 import type { KeyState } from '../keys';
+// ---- options (task ui-options, WP-INPUT-18)
+import { KeyAction } from '../keymap';
+import { DEFAULT_KEYMAP, type Keymap } from '../keymapModel';
 import type { WorldMouse } from '../pointer';
 import {
   SMOOTH_FLYING,
@@ -60,6 +63,8 @@ export interface CameraDriverDeps {
   checkBound(eye: Vec3LH, lookAt: Vec3LH): BoundResult;
   /** The chat line of the telescope (`%dX Zoom`, colour `0xff00ff00`). */
   telescopeNotice?(level: number): void;
+  /** The effective keymap (WP-INPUT-18); absent = the compiled defaults. */
+  keymap?(): Keymap;
 }
 
 export class CameraDriver {
@@ -191,12 +196,13 @@ export class CameraDriver {
   private applyHeldKeys(): void {
     const k = this.d.keys;
     const cam = this.d.camera;
-    if (k.isHeld('ArrowLeft')) cam.arrowYaw(-1);
-    if (k.isHeld('ArrowRight')) cam.arrowYaw(1);
-    if (k.isHeld('ArrowUp')) cam.arrowPitch(1);
-    if (k.isHeld('ArrowDown')) cam.arrowPitch(-1);
-    if (k.isHeld('PageUp')) cam.zoomKey(true, this.d.deployActive());
-    if (k.isHeld('PageDown')) cam.zoomKey(false, this.d.deployActive());
+    const km = this.d.keymap?.() ?? DEFAULT_KEYMAP;
+    if (k.anyHeld(km.codes(KeyAction.CamLeft))) cam.arrowYaw(-1);
+    if (k.anyHeld(km.codes(KeyAction.CamRight))) cam.arrowYaw(1);
+    if (k.anyHeld(km.codes(KeyAction.CamUp))) cam.arrowPitch(1);
+    if (k.anyHeld(km.codes(KeyAction.CamDown))) cam.arrowPitch(-1);
+    if (k.anyHeld(km.codes(KeyAction.ZoomIn))) cam.zoomKey(true, this.d.deployActive());
+    if (k.anyHeld(km.codes(KeyAction.ZoomOut))) cam.zoomKey(false, this.d.deployActive());
   }
 
   /** The state to render at the interpolation factor `alpha` (`null` before the first frame). */

@@ -9,7 +9,10 @@
 //  * Quit closes the client in the original; a browser cannot close its tab, so the button is hidden and a Register button
 //    takes its place when `auth.allow_registration` (45 §3.3),
 //  * the server name is shown in the title strip, a status line below the buttons (45 §3.1 step 3),
-//  * `features.fast_login = false` slides the window in from the top in 400 ms (cosmetic).
+//  * `features.fast_login = false` slides the window in from the top in 400 ms (cosmetic),
+//  * the status line wraps (D-013): the maintenance text (`TID_DIAG_0053`) is two lines in the fallback font and the 200 px
+//    window has room for one under the Register button, so the frame grows by whole tiles while the status needs it
+//    (`#fitHeight`; `text/textRoom.ts`).
 
 import {
   APP_LOGIN,
@@ -26,6 +29,7 @@ import {
 import { Button } from '../../controls/Button';
 import type { EditCtrl } from '../../controls/EditCtrl';
 import { Static } from '../../controls/Static';
+import { roundUp16 } from '../../layout/geometry';
 import { EBS_PASSWORD, WBS_KEY, Wnm } from '../../layout/styles';
 import { MessageBoxService } from '../../msgbox/MessageBoxService';
 import type { Shortcut } from '../../dnd/shortcut';
@@ -36,6 +40,9 @@ import type { LoginActions, LoginView, ViewSource } from './ports';
 /** The id of the code-created Register button and of the status line (above every layout id of the window). */
 export const WIDC_LOGIN_REGISTER = 9001;
 export const WIDC_LOGIN_STATUS = 9002;
+
+/** The height `initDialog` forces on `APP_LOGIN` (the frame is then rounded up to 208 by the tiles). */
+export const LOGIN_HEIGHT = 200;
 
 /** Duration of the entry animation with `features.fast_login = false` (45 §3.1 step 2). */
 export const LOGIN_SLIDE_MS = 400;
@@ -55,6 +62,7 @@ export class WndLogin extends WndNeuz {
   #check: Button | null = null;
   #register: Button | null = null;
   #status: Static | null = null;
+  #sizing = false;
   #sliding = false;
   #slideFrom = Number.NaN;
   #slideTo = 0;
@@ -137,8 +145,14 @@ export class WndLogin extends WndNeuz {
     this.addControl(status, WIDC_LOGIN_STATUS, { l: 10, t: 160, r: 270, b: 176 }, 0);
     status.setTextColor(0xffc02020);
     this.#status = status;
+    status.onRefit = () => {
+      this.#fitHeight();
+    };
+    status.setFitRoom(true);
 
+    const height = this.rectWindow.b - this.rectWindow.t;
     this.#apply(m);
+    if (this.rectWindow.b - this.rectWindow.t !== height) this.moveParentCenter(); // the first status text grew the frame
     this.#off = this.#model.subscribe(() => {
       this.#apply(this.#model.get());
     });
@@ -147,6 +161,25 @@ export class WndLogin extends WndNeuz {
     // account puts the focus on the password.
     if (m.account !== '') password?.setFocus();
     else account?.setFocus();
+  }
+
+  /**
+   * The frame is as high as the status line needs: `LOGIN_HEIGHT` (rounded up to the tile) normally, taller by whole tiles
+   * while the status wraps to more lines than the layout leaves room for. Only the bottom edge moves; no control does.
+   */
+  #fitHeight(): void {
+    const status = this.#status;
+    if (!status || this.#sizing) return;
+    this.#sizing = true;
+    try {
+      const w = this.rectWindow;
+      const chrome = this.rectClient.t - w.t + (w.b - this.rectClient.b);
+      const height = roundUp16(Math.max(LOGIN_HEIGHT, status.wantedRect().b + chrome));
+      if (height !== w.b - w.t) this.setWndRect({ ...w, b: w.t + height }, true);
+      status.refit(); // the room under the status line changed with the frame
+    } finally {
+      this.#sizing = false;
+    }
   }
 
   /** Diffing setters only: nothing is written when the view did not change. */
@@ -175,6 +208,7 @@ export class WndLogin extends WndNeuz {
 
   /** The 400 ms slide-in of `fast_login = false`. */
   override process(now: number): void {
+    this.#status?.process(now); // a font that finished loading re-wraps the status line (this override skips the children)
     if (!this.#sliding) return;
     if (Number.isNaN(this.#slideStart)) {
       this.#slideStart = now;

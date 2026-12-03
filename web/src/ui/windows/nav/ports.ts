@@ -108,17 +108,38 @@ export interface WorldMapIcon {
   readonly h: number;
 }
 
+/** The cut of one picture out of an atlas texture: the texture path and the rect of the frame in it. */
+export interface WorldMapSprite {
+  readonly path: string;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
 /** One continent button of the overlay. */
 export interface WorldMapButton {
   readonly rect: Rect;
   /** The texture of the atlas and the rect of the frame in it. */
-  readonly sprite: {
-    readonly path: string;
-    readonly x: number;
-    readonly y: number;
-    readonly w: number;
-    readonly h: number;
-  } | null;
+  readonly sprite: WorldMapSprite | null;
+}
+
+/** One monster icon of the monster information (`texMapMonster_*.inc`, 45 WP-CFEAT-48): the record, the drawn rect, alpha 255 under the pointer else 150. */
+export interface WorldMapMonster {
+  /** The index of the record in the file (the sprite index). */
+  readonly index: number;
+  readonly rect: Rect;
+  /** The icon under the pointer (drawn at alpha 255, the others at 150). */
+  readonly hot: boolean;
+  /** `null` when the atlas or the sprite is missing: the element is still drawn (and hit), without a picture. */
+  readonly sprite: WorldMapSprite | null;
+}
+
+/** One rainbow-race marker (`texMapRainbow_NPC.inc`, alpha 255, no tooltip). */
+export interface WorldMapRainbow {
+  readonly frame: number;
+  readonly rect: Rect;
+  readonly sprite: WorldMapSprite | null;
 }
 
 /** What the overlay draws (the model is built by `features/navigator` from the bundles and the game state). */
@@ -146,6 +167,10 @@ export interface WorldMapView {
    * centred on the destination, `null` when the destination is not on the shown map (45 WP-CFEAT-42; absent = none).
    */
   readonly destination?: { readonly x: number; readonly y: number } | null;
+  /** The monster icons of the shown continent map while the monster info is on (absent = none, 45 WP-CFEAT-48). */
+  readonly monsters?: readonly WorldMapMonster[];
+  /** The rainbow-race markers of the shown map while the race runs for this character (absent = none). */
+  readonly rainbow?: readonly WorldMapRainbow[];
 }
 
 export interface WorldMapPorts {

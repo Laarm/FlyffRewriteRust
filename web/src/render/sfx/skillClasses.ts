@@ -4,7 +4,7 @@
 //   {@link CLASS_ROWS}      the factory table, row by row (the classes of the plan's table: every XI id of the factory switch)
 //   {@link classOf}         the class of an id (`CSfx` for everything the factory does not list)
 //   {@link skillSpecOf}     the {@link ClassSpec} of the ids whose class is implemented here (`SfxSystem` consults it through `specOf`)
-//   {@link UNIMPLEMENTED_XI} the ids whose class belongs to another work package (set-item auras REND-33, the item effects REND-23): they draw
+//   {@link UNIMPLEMENTED_XI} the ids whose class belongs to another work package (the item effects REND-23): they draw
 //                          as the base `CSfx` until that package ships (the boss classes of REND-27 are `impl: 'boss'`, `bossClasses.ts`)
 //
 // The classes are table-driven: a row names the class and its ids, the behaviour of a class is a spec ({@link ClassSpec}) and, for
@@ -186,6 +186,7 @@ import { BASE_SPEC, type ClassSpec } from './classSpec';
 import type { WorldQuery } from './SfxSystem';
 import { bossSpecOf } from './bossClasses';
 import { BEHAVIORS } from './skillBehaviors';
+import { shoulderLink } from './SetItemAura';
 
 /** The C++ class names of the factory (CreateObj.cpp). */
 export type SfxClassName = string;
@@ -205,7 +206,7 @@ export interface ClassRow {
 export const CLASS_ROWS: readonly ClassRow[] = [
   {
     cls: 'CSfxPartsLinkShoulder',
-    impl: 'other',
+    impl: 'skill',
     ids: [
       XI_SETIEM_EFFECTHAND,
       XI_GEN_ITEM_SETITEM03,
@@ -498,6 +499,8 @@ define('CSfxTroStretching02', { once: false, behavior: BEHAVIORS.stretching02 })
 define('CSfxTroBlitz', { once: false, behavior: BEHAVIORS.blitz });
 // the flag over a duelist: a base effect that ends with the duel
 define('CSfxDuelParty', { ...BASE_SPEC, behavior: BEHAVIORS.duelParty });
+// the set-item auras (render-trails, WP-REND-33): hang on a bone, loop, end with the set (`SetItemAura.ts`)
+define('CSfxPartsLinkShoulder', { lift: 0.2, yaw: false, once: false, behavior: shoulderLink });
 // rain
 define('CSfxItemRangeAtk1_AllowRain', { behavior: BEHAVIORS.arrowRain });
 define('CSfxItemRangeAtk1_StoneRain', { behavior: BEHAVIORS.stoneRain });

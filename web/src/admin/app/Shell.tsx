@@ -24,7 +24,7 @@ function typingInto(target: EventTarget | null): boolean {
   return (
     target.isContentEditable ||
     ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
-    target.closest('[role="dialog"]') !== null
+    target.closest('[role="dialog"], [role="menu"]') !== null
   );
 }
 

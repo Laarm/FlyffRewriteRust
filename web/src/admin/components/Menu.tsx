@@ -1,5 +1,6 @@
-// Menu: a button that opens a list of actions (the identity menu, row action menus). Arrow keys move, Enter chooses, Escape and a
-// click outside close. Items are buttons with `role="menuitem"`; a `radio` item shows a check for the chosen option.
+// Menu: a button that opens a list of actions (the identity menu, row action menus). Arrow keys move, Enter chooses, Escape, Tab and a
+// click outside close. Items are buttons with `role="menuitem"`; a `radio` item shows a check for the chosen option. The list is drawn in a
+// FloatingLayer (a portal on <body>), so a table wrapper, a tab panel or a drawer around the button cannot cut it off.
 import {
   useEffect,
   useId,
@@ -8,6 +9,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
+import { FloatingLayer } from './FloatingLayer';
 import { Icon, type IconName } from './Icon';
 
 export interface MenuItem {
@@ -38,12 +40,16 @@ export interface MenuProps {
 export function Menu({ trigger, label, items, align = 'end', className }: MenuProps) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const [triggerEl, setTriggerEl] = useState<HTMLButtonElement | null>(null);
+  const list = useRef<HTMLElement>(null);
   const id = useId();
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
-      if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      // the list lives in a portal: it is outside `wrap` in the DOM
+      if (wrap.current?.contains(t) !== true && list.current?.contains(t) !== true) setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
     return () => {
@@ -53,20 +59,22 @@ export function Menu({ trigger, label, items, align = 'end', className }: MenuPr
 
   useEffect(() => {
     if (open)
-      wrap.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
+      list.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')?.focus();
   }, [open]);
 
+  // React events bubble through the portal, so this handler on the wrapper sees the keys typed in the list
   const onKeyDown = (e: ReactKeyboardEvent): void => {
-    if (e.key === 'Escape' && open) {
-      e.stopPropagation();
+    if ((e.key === 'Escape' || e.key === 'Tab') && open) {
+      if (e.key === 'Escape') e.stopPropagation();
+      else e.preventDefault();
       setOpen(false);
-      wrap.current?.querySelector<HTMLElement>('button[aria-haspopup]')?.focus();
+      triggerEl?.focus();
       return;
     }
     if (!open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     e.preventDefault();
     const nodes = Array.from(
-      wrap.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
+      list.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
     );
     const i = nodes.indexOf(document.activeElement as HTMLElement);
     const next =
@@ -79,6 +87,7 @@ export function Menu({ trigger, label, items, align = 'end', className }: MenuPr
   return (
     <div className={`adm-menu ${className ?? ''}`} ref={wrap} onKeyDown={onKeyDown}>
       <button
+        ref={setTriggerEl}
         type="button"
         className="adm-menu__trigger"
         aria-haspopup="menu"
@@ -92,11 +101,17 @@ export function Menu({ trigger, label, items, align = 'end', className }: MenuPr
         {trigger}
       </button>
       {open ? (
-        <div
+        <FloatingLayer
+          ref={list}
+          anchor={triggerEl}
+          align={align}
+          onAnchorHidden={() => {
+            setOpen(false);
+          }}
           id={id}
           role="menu"
           aria-label={label}
-          className={`adm-menu__list adm-menu__list--${align}`}
+          className="adm-menu__list"
         >
           {items.map((it) =>
             it.heading === true ? (
@@ -124,7 +139,7 @@ export function Menu({ trigger, label, items, align = 'end', className }: MenuPr
               </button>
             ),
           )}
-        </div>
+        </FloatingLayer>
       ) : null}
     </div>
   );

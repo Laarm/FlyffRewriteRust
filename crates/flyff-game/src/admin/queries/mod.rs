@@ -16,6 +16,7 @@
 //! | [`spawns`] | `SpawnStatus`, `Census`, `EventInfo` | WP-ADMIN-30 |
 //! | [`server`] | `ListJobs` | WP-ADMIN-26 |
 //! | [`comm`] | `SystemMails` | WP-ADMIN-27 |
+//! | [`content`] | `Content(panel)`: the ten content panels | WP-ADMIN-31 |
 //!
 //! **Adding a query body** (every later work package): replace the stub in your area file; if the answer needs a
 //! result type, add its variant to [`AdminQueryResult`] next to the others (one line) and keep the type in your area
@@ -23,6 +24,7 @@
 
 pub mod characters;
 pub mod comm;
+pub mod content;
 pub mod guilds;
 pub mod items;
 pub mod mail;
@@ -85,6 +87,8 @@ pub enum AdminQuery {
     ListJobs,
     /// The online characters of an account: the siblings through which account-scoped banks are live (25 ADM-D8).
     OnlineSiblings(AccountId),
+    /// The read view of one content panel (WP-ADMIN-31).
+    Content(content::ContentPanel),
 }
 
 impl AdminQuery {
@@ -109,6 +113,7 @@ impl AdminQuery {
             AdminQuery::LayerList(_) => "layer list",
             AdminQuery::ListJobs => "list jobs",
             AdminQuery::OnlineSiblings(_) => "online siblings",
+            AdminQuery::Content(_) => "content panel",
         }
     }
 }
@@ -155,6 +160,8 @@ pub enum AdminQueryResult {
     GuildName(guilds::GuildNameCheck),
     /// `PartyMembers` (WP-ADMIN-23).
     Party(Vec<CharacterId>),
+    /// `Content` (WP-ADMIN-31).
+    Content(Box<content::PanelView>),
 }
 
 impl AdminQueryResult {
@@ -193,5 +200,6 @@ pub fn run(g: &Game, q: AdminQuery) -> AdminQueryResult {
         AdminQuery::LayerList(w) => world::layer_list(g, w),
         AdminQuery::ListJobs => server::list_jobs(g),
         AdminQuery::OnlineSiblings(a) => world::online_siblings(g, a),
+        AdminQuery::Content(p) => content::run(g, p),
     }
 }

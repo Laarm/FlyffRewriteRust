@@ -1294,6 +1294,15 @@ pub struct QuestClientDef {
     pub rewards: Option<QuestRewards>,
     /// The described states in ascending order.
     pub states: Vec<QuestStateDesc>,
+    // ---- hidden rewards (task m7-server-fixes)
+    /// `SetEndRewardHide(1)`: the client lists placeholder reward lines until the quest is complete
+    /// (`WndQuest.cpp:978-1037`, `1790-1870`). Additive since bundle builder version 5.
+    #[serde(default)]
+    pub reward_hide: bool,
+    /// The full rewards of a hidden quest (`rewards` stays `null` so that every older reader is unchanged); `None`
+    /// for a quest that is not hidden. Additive since bundle builder version 5.
+    #[serde(default)]
+    pub hidden_rewards: Option<QuestRewards>,
 }
 
 /// `quests` (lazy): the quest definitions, the NPC links and the destination names.

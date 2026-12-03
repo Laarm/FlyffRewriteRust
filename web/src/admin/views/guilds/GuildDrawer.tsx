@@ -170,10 +170,10 @@ export function GuildDrawer({ record, controls }: DrawerBodyProps) {
         <div className="plr-head__who">
           <GuildLogo logo={g.logo} scale={3} />
           <div className="plr-head__text">
-            <strong className="plr-head__name" data-testid="guild-name-head">
+            <strong className="plr-head__name gld-head__name" data-testid="guild-name-head">
               {name}
-            </strong>
-            <span className="adm-muted">
+            </strong>{' '}
+            <span className="adm-muted gld-head__sum" data-testid="guild-summary">
               {G.drawer.level} {g.level} - {G.drawer.online(g.online, g.members)} ({g.max_members})
             </span>
           </div>
@@ -246,7 +246,7 @@ export function GuildDrawer({ record, controls }: DrawerBodyProps) {
         ) : null}
         {active === 'log' ? <LogPanel id={id} canInventory={canInventory} /> : null}
         {active === 'wars' ? <WarsPanel detail={detail} /> : null}
-        {active === 'house' ? <HousePanel /> : null}
+        {active === 'house' ? <HousePanel detail={detail} /> : null}
         {active === 'history' ? <HistoryPanel id={id} /> : null}
       </div>
     </div>

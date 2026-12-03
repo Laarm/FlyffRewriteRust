@@ -169,7 +169,7 @@ pub struct WeatherDto {
     pub effect: bool,
     /// The title of the weather event.
     pub title: String,
-    /// The console can change it (needs WP-GM-30).
+    /// The console can change it (`event::weather::{fall_rain, stop_rain}`, WP-GM-30).
     pub control: bool,
 }
 
@@ -253,4 +253,5 @@ pub fn declare(out: &mut String, cfg: &ts_rs::Config) {
     push::<WeatherBody>(out, cfg);
     push::<WeatherResult>(out, cfg);
     push::<PanelDto>(out, cfg);
+    super::panels_dto::declare_ts(out, cfg);
 }

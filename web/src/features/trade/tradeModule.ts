@@ -28,6 +28,7 @@ import {
   APP_INVENTORY,
   APP_SUMMON_ANGEL,
   APP_TRADE,
+  APP_TRADE_CONFIRM,
   APP_TRADE_GOLD,
 } from '../../gen/defs/resdata';
 import { MMI_TRADE } from '../../gen/defs/neuz';
@@ -212,6 +213,19 @@ function registerTrade(fc: FeatureContext): TradeFeature {
   const sessionOver = (): void => {
     finish();
     closeWindows();
+  };
+
+  /** A session is running or one of its windows stands (the request window is not one of them). */
+  const sessionUp = (): boolean => {
+    const s = store.getState();
+    if (s.active || s.final !== 'none') return true;
+    const ui = fullUi(ctx);
+    if (!ui) return false;
+    const standing = (app: number): boolean => {
+      const w = ui.wm.get(app);
+      return w !== null && !ui.wm.isDestroying(w);
+    };
+    return standing(APP_TRADE) || standing(APP_TRADE_CONFIRM);
   };
 
   // an own offer is reserved in the bag and its penya are held back from the shown wallet
@@ -491,10 +505,14 @@ function registerTrade(fc: FeatureContext): TradeFeature {
   fc.transactional.register({
     id: 'trade',
     reasons: 'all',
-    close: () => {
+    close: (reason) => {
+      const moved = reason === 'Moved';
+      // a walking avatar runs this on every tick (`closeOnMove`): no session and no window of one = nothing sent, nothing stored
+      if (moved && !sessionUp()) return;
       if (store.getState().active) senders.cancel();
       sessionOver();
-      fullUi(ctx)?.trade.closeRequest();
+      // the V15 block (`WndWorld.cpp:8296`) cancels an ACTIVE session only: a pending request window stays when the avatar walks
+      if (!moved) fullUi(ctx)?.trade.closeRequest();
     },
   });
 

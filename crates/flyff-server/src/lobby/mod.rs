@@ -16,6 +16,10 @@
 //! | [`charsel`] | [`Lobby`]: `Hello`/`HelloAck`, `CharList`, create, delete (the `LobbyPort` of the gateway) | AUTH-06, -07, -08 |
 //! | [`stats`] | counters for `/metrics` | AUTH-17 (counters only) |
 //!
+//! The maintenance mode (12 §5.8, WP-AUTH-18) is one shared flag, `Health.maintenance`: [`LobbyCore::maintenance`] is the
+//! only reader (the login, registration and bootstrap gates, the admin page and the status tick),
+//! [`LobbyCore::set_maintenance`] and [`LobbyCore::reload`] the writers besides the GM command `/maintenance`.
+//!
 //! [`LobbyCore`] is the shared state: registry, throttle, hasher, settings, the persistence handle, the game
 //! inbox and the session directory. The rule of 12 §2 (LB1) holds everywhere: the registry lock is only held
 //! for synchronous state changes; every wait happens outside it and the state is re-checked afterwards.
@@ -220,6 +224,11 @@ impl LobbyCore {
         let grace = init.settings.auth.token_grace_s;
         let wrong_pw_fix = init.settings.wrong_pw_fix;
         let clock = init.clock;
+        // WP-AUTH-18: the maintenance flag starts at the file value; every reader asks `maintenance()`
+        init.telemetry
+            .health
+            .maintenance
+            .store(init.settings.auth.maintenance, Ordering::Relaxed);
         Arc::new_cyclic(|me| LobbyCore {
             settings: RwLock::new(Arc::new(init.settings)),
             persist: init.persist,
@@ -268,8 +277,41 @@ impl LobbyCore {
 
     /// Replaces the settings (`reload`, WP-OPS-16): only the keys marked reloadable in 12 §4 are meant to
     /// differ; the throttle, the registry grace and the hasher keep their startup values.
+    ///
+    /// The maintenance flag ([`LobbyCore::maintenance`]) takes `auth.maintenance` ONLY when that key differs
+    /// between the old and the new snapshot ("a file edit wins when its value changes", WP-AUTH-18): the
+    /// snapshot always holds the last FILE value, so an unrelated `[auth]` edit leaves a `/maintenance` toggle
+    /// alone. `auth.maintenance_allow_ips` is replaced with the snapshot.
     pub fn reload(&self, settings: LobbySettings) {
-        *self.settings.write() = Arc::new(settings);
+        let new_value = settings.auth.maintenance;
+        let file_changed = {
+            let mut guard = self.settings.write();
+            let changed = guard.auth.maintenance != new_value;
+            *guard = Arc::new(settings);
+            changed
+        };
+        if file_changed {
+            self.telemetry
+                .health
+                .maintenance
+                .store(new_value, Ordering::Relaxed);
+        }
+    }
+
+    /// `true` while the maintenance mode is on (12 §5.8): the one reader of the shared flag
+    /// (`Health.maintenance`) that the login and registration gates, the bootstrap status, the admin page and
+    /// the status tick use. A relaxed load: a toggle takes effect for the next request.
+    pub fn maintenance(&self) -> bool {
+        self.telemetry.health.maintenance.load(Ordering::Relaxed)
+    }
+
+    /// Switches the maintenance mode (`/maintenance on|off`, `PUT /admin/api/maintenance`); returns the
+    /// previous value. Nothing is persisted: after a restart the file value applies (WP-AUTH-18 decision 1).
+    pub fn set_maintenance(&self, on: bool) -> bool {
+        self.telemetry
+            .health
+            .maintenance
+            .swap(on, Ordering::Relaxed)
     }
 
     /// Installs the character-select continuation of the WebSocket lobby (once).

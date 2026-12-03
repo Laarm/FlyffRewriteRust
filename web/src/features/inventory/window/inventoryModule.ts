@@ -245,6 +245,8 @@ export const inventoryModule: FeatureModule = {
       },
       groundPos: (pt) => groundPosition(ctx, pt),
       dropRemoves: () => dropRemoves(),
+      // T23 `PlaySound(SND_INF_GROUNDDROP)` (Plan/44 §9.2); `ctx.audio` is read per call (the engine is mounted at boot step B5)
+      dropSound: () => ctx.audio.cues?.groundDrop(),
       send: senders,
       get dialogs() {
         const ui = fullUi(ctx);

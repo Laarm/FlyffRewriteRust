@@ -25,6 +25,9 @@ export interface SpriteRect {
 export interface OverlayTextureSource {
   sprite(atlas: string, index: number): Promise<SpriteRect | undefined>;
   image(path: string): Promise<RgbaImage | undefined>;
+  // ---- render-env (doc 41 §19.6, task render-env)
+  /** The number of sprites of a loaded atlas (`GetNumber()`), `undefined` while it is not loaded. */
+  count?(atlas: string): number | undefined;
 }
 
 /** Turns RGBA pixels into something `drawImage` accepts (a canvas); `null` where there is no canvas (Node tests). */
@@ -76,6 +79,8 @@ export function createOverlayAssets(
   };
 
   return {
+    // ---- render-env: the sprite count of a loaded atlas (the emoticon index guard)
+    count: (atlas) => source.count?.(atlas),
     sprite(atlas, index) {
       const key = `${atlas}#${String(index)}`;
       const cur = sprites.get(key);

@@ -19,6 +19,7 @@ import {
   TID_QUEST_EXP1,
   TID_QUEST_GOLD1,
   TID_QUEST_GOLD2,
+  TID_QUEST_GOLD3,
   TID_QUEST_GUILD,
   TID_QUEST_GUILD_LEADER,
   TID_QUEST_GUILD_LEADER_NUM,
@@ -28,6 +29,7 @@ import {
   TID_QUEST_GUILD_SOLO,
   TID_QUEST_ITEM,
   TID_QUEST_ITEM1,
+  TID_QUEST_ITEM2,
   TID_QUEST_KILL_NPC,
   TID_QUEST_LIMIT_TIME,
   TID_QUEST_LIMIT_TIMEOUT,
@@ -359,12 +361,18 @@ export function descriptionText(
 }
 
 /**
- * The reward text of the detail window (`UpdateQuestDetailText`): one line per applicable item, the penya, then the experience, skill point and PK lines. `rewards == null` (the quest hides them)
- * gives an empty text, also after the completion (a limit of the frozen bundle schema; the original showed placeholders before and the real lines after the completion).
+ * The reward text of the detail window (`UpdateQuestDetailText`; `WndQuest.cpp:978-1037, 1790-1870`): one line per applicable item, the penya, then the experience, skill point and PK lines.
+ *
+ * A quest with `SetEndRewardHide(1)` (`def.reward_hide`; its real rewards are `def.hidden_rewards`, `def.rewards` stays `null`) lists a placeholder line `TID_QUEST_ITEM2` for every item the sex, job
+ * and held-item filters accept and one `TID_QUEST_GOLD3` line for the penya until `completed` (`bComplete = IsCompleteQuest`), then the real lines. Only the item and the penya lines depend on the flag:
+ * the experience, skill-point and PK lines are the same before and after (`m_bEndRewardHide` is tested in those two places only). A plain quest ignores `completed`; a quest without rewards gives an
+ * empty text.
  */
-export function rewardText(def: QuestClientDef, env: CondEnv): string {
-  const r = def.rewards;
+export function rewardText(def: QuestClientDef, env: CondEnv, completed = false): string {
+  const hidden = def.reward_hide;
+  const r = hidden ? def.hidden_rewards : def.rewards;
   if (!r) return '';
+  const real = !hidden || completed;
   let out = '';
   for (const it of r.items) {
     if (!(it.sex === -1 || it.sex === env.sex())) continue;
@@ -374,12 +382,17 @@ export function rewardText(def: QuestClientDef, env: CondEnv): string {
         : it.type === 1
           ? it.job_or_item === -1 || env.itemNum(it.job_or_item) !== 0
           : false;
-    if (ok && it.item !== 0)
-      out += `${env.fmt(TID_QUEST_ITEM1, [env.itemName(it.item), it.num])}\n`;
+    if (ok && it.item !== 0) {
+      out += real
+        ? `${env.fmt(TID_QUEST_ITEM1, [env.itemName(it.item), it.num])}\n`
+        : `${env.fmt(TID_QUEST_ITEM2, [])}\n`;
+    }
   }
   const [gMin, gMax] = r.gold;
   if (gMin !== 0) {
-    out += `${gMax - gMin === 0 ? env.fmt(TID_QUEST_GOLD1, [gMin]) : env.fmt(TID_QUEST_GOLD2, [gMin, gMax])}\n`;
+    if (!real) out += `${env.fmt(TID_QUEST_GOLD3, [])}\n`;
+    else
+      out += `${gMax - gMin === 0 ? env.fmt(TID_QUEST_GOLD1, [gMin]) : env.fmt(TID_QUEST_GOLD2, [gMin, gMax])}\n`;
   }
   if (r.exp[0] !== 0) out += `${env.fmt(TID_QUEST_EXP1, [])}\n`;
   if (r.skill_point !== 0) out += `${env.fmt(TID_QUEST_SKILLPOINT, [])}\n`;

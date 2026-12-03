@@ -2,6 +2,7 @@
 // focus marker, the fog of an indoor world, the marks and the player arrow in the centre (the 32 x 32 billboard scaled by 1.2).
 // Pure drawing: no state, the canvas context and the pictures come in.
 
+import { cssFont, FONT } from '../../ui/text/fonts';
 import { dotBox } from './dots';
 import { type Frame } from './sprites';
 import type { NavScene } from './scene';
@@ -14,6 +15,10 @@ export const ARROW_SIZE = 32;
 export const ARROW_SCALE = 1.2;
 /** `RenderMark`: the 32 x 32 sprite at half size, centred on the point. */
 export const MARK_SIZE = 16;
+/** The race clock (`p2DRender->TextOut( right - 50, bottom - 16, szMsg, 0xffffff00 )`, `WndField.cpp:10176-10181`): yellow, top-left at this offset from the lower right of the client. */
+export const RACE_CLOCK_COLOR = '#ffff00';
+export const RACE_CLOCK_DX = 50;
+export const RACE_CLOCK_DY = 16;
 /** The destination sprite: `RenderScal( ..., 0.4, 0.4 )` at the point minus 3 (`WndField.cpp:9916-9935`). */
 export const DESTINATION_SCALE = 0.4;
 export const DESTINATION_OFFSET = 3;
@@ -93,6 +98,16 @@ export function paintScene(ctx: CanvasRenderingContext2D, scene: NavScene, d: Pa
     ctx.translate(Math.trunc(w / 2), Math.trunc(h / 2));
     ctx.rotate((scene.heading * Math.PI) / 180);
     blit(ctx, d.arrow, -size / 2, -size / 2, size, size);
+    ctx.restore();
+  }
+  // the race clock last, over the map in every world (the original draws it in `OnDraw`, after the minimap of `OnEraseBkgnd`, indoor fog included)
+  if (scene.raceClock) {
+    ctx.save();
+    ctx.font = cssFont(FONT.text);
+    ctx.fillStyle = RACE_CLOCK_COLOR;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(scene.raceClock, w - RACE_CLOCK_DX, h - RACE_CLOCK_DY);
     ctx.restore();
   }
 }

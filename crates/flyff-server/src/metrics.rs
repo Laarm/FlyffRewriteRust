@@ -11,13 +11,16 @@
 //! 18 §17 and the lobby statistics of 12 §19.2. WP-OPS-10 (runtime-obs-panic) completed the M2 set: the per-phase
 //! timings of the tick (`flyff_tick_phase_*`), the world frame histograms (`flyff_world_phase_seconds{phase}`), the inputs
 //! by kind, the object and layer gauges, the snapshots by reason, the correction counters and the database commit and
-//! flush-wait histograms. Metrics of §12.2 whose source does not exist yet (the Lua host, per-message-type
-//! counters) are added by WP-OPS-18 and the owners of those sources.
+//! flush-wait histograms. WP-OPS-18 completed the catalogue: the per-message-type counters of both directions
+//! (`flyff_client_msgs_total{msg}`, `flyff_server_msgs_total{msg}`, one sample per name of the generated tag
+//! tables), the Lua and dialog series published by the game thread, `flyff_logins_total`, the asset in-flight and
+//! per-kind cache gauges and a `# HELP` line for the HTTP families. `docs/ops/metrics.md` documents every family
+//! printed here; `tests/metrics_catalogue.rs` keeps the two in step.
 
 use crate::admin::AdminAuth;
 use crate::assets::AssetsState;
 use crate::gateway::pipeline::DropReason;
-use crate::gateway::{GatewayShared, GatewayState};
+use crate::gateway::{GatewayShared, GatewayState, GatewayStats};
 use crate::http::HttpTelemetry;
 use crate::lobby::LobbyCore;
 use crate::logging::LogHandles;
@@ -30,12 +33,13 @@ use flyff_assets::JobResult;
 use flyff_assets::kinds::AssetKind;
 use flyff_common::rt::KickReason;
 use flyff_common::rt::telemetry::{
-    FINE_BUCKET_BOUNDS_NS, FINE_BUCKETS, FineSnapshot, HIST_BUCKETS, HistogramSnapshot,
-    OBJECT_KINDS, PHASE_BUCKET_BOUNDS_NS, PHASE_BUCKETS, PhaseSnapshot, SAVE_REASONS,
-    TICK_BUCKET_BOUNDS_NS,
+    DIALOG_RESULTS, FINE_BUCKET_BOUNDS_NS, FINE_BUCKETS, FineSnapshot, HIST_BUCKETS,
+    HistogramSnapshot, LUA_STATES, OBJECT_KINDS, PHASE_BUCKET_BOUNDS_NS, PHASE_BUCKETS,
+    PhaseSnapshot, SAVE_REASONS, TICK_BUCKET_BOUNDS_NS,
 };
 use flyff_common::rt::{HealthState, InputKind, Telemetry, TickPhase, WorldPhase};
 use flyff_db::PersistHandle;
+use flyff_proto::{CLIENT_MSG_NAMES, SERVER_MSG_NAMES};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -113,6 +117,8 @@ pub fn render(src: &MetricsSources) -> String {
     render_tick(&mut w, &src.telemetry);
     render_runtime(&mut w, &src.telemetry);
     render_movement(&mut w, &src.telemetry);
+    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18)
+    render_lua(&mut w, &src.telemetry);
     render_net(&mut w, src);
     render_lobby(&mut w, src);
     render_db(&mut w, src);
@@ -300,6 +306,9 @@ fn render_net(w: &mut Writer, src: &MetricsSources) {
         "Bytes of accepted client messages.",
         t.inbound_bytes.load(Ordering::Relaxed),
     );
+    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18): before the early return, so that the series set is the same
+    // with and without a gateway
+    render_msg_counters(w, src.gateway.as_ref().map(|g| &g.stats));
     let Some(gw) = &src.gateway else {
         return;
     };
@@ -368,6 +377,98 @@ fn render_net(w: &mut Writer, src: &MetricsSources) {
     for r in KickReason::ALL {
         let n = snap.kicks.get(usize::from(r.as_u8())).copied().unwrap_or(0);
         w.sample("flyff_kicks_total", &[("reason", &format!("{r:?}"))], n);
+    }
+}
+
+/// `flyff_client_msgs_total{msg}` and `flyff_server_msgs_total{msg}` (Plan/10 §12.2, WP-OPS-18): one sample per
+/// name of the generated tag tables in ascending tag order, zeros included, so the series set is stable and
+/// bounded by construction. C->S counts the messages that passed the inbound pipeline (the family sums to
+/// `flyff_inbound_msgs_total`); S->C counts the messages of every frame a writer task took from its queue, the
+/// gateway's own frames included. Without a gateway (HTTP-only tests) every sample is 0.
+fn render_msg_counters(w: &mut Writer, stats: Option<&GatewayStats>) {
+    w.header(
+        "flyff_client_msgs_total",
+        "Client messages that passed the inbound pipeline, by message type (the sum is flyff_inbound_msgs_total).",
+        "counter",
+    );
+    for (tag, name) in CLIENT_MSG_NAMES {
+        w.sample(
+            "flyff_client_msgs_total",
+            &[("msg", name)],
+            stats.map_or(0, |s| s.count_tag(*tag)),
+        );
+    }
+    w.header(
+        "flyff_server_msgs_total",
+        "Server messages in the frames the writers took from the session queues, by message type (gateway frames included).",
+        "counter",
+    );
+    for (tag, name) in SERVER_MSG_NAMES {
+        w.sample(
+            "flyff_server_msgs_total",
+            &[("msg", name)],
+            stats.map_or(0, |s| s.count_out_tag(*tag)),
+        );
+    }
+}
+
+/// `flyff_logins_total{result}`: the name of Plan/10 §12.2 for the counter that Plan/12 §19.2 and the code call
+/// `flyff_lobby_login_total`; both are printed with identical values (WP-OPS-18).
+fn render_logins_alias(w: &mut Writer, st: &crate::lobby::stats::LobbyStats) {
+    w.header(
+        "flyff_logins_total",
+        "Logins by result (ok or the error code of 12 §16.1); alias of flyff_lobby_login_total, the name of Plan/10 12.2.",
+        "counter",
+    );
+    for (label, n) in st.logins() {
+        w.sample("flyff_logins_total", &[("result", label)], n);
+    }
+}
+
+/// The Lua host and the NPC dialogs (Plan/20 §3.10, WP-OPS-18), published by the game thread each tick: the calls
+/// and the faults per state, the bytes in use per state and the dialog requests by result. All six states and all
+/// six results print from the start. `flyff_lua_call_micros` (a timer around every call) is not built.
+fn render_lua(w: &mut Writer, t: &Telemetry) {
+    for (name, help, counters) in [
+        (
+            "flyff_lua_errors_total",
+            "Lua calls that failed and put their script into the faulted state, by state (five script families and npc).",
+            &t.lua_errors,
+        ),
+        (
+            "flyff_lua_calls_total",
+            "Lua calls by state (five script families and npc); the counters survive a reload.",
+            &t.lua_calls,
+        ),
+    ] {
+        w.header(name, help, "counter");
+        for (state, c) in LUA_STATES.iter().zip(counters) {
+            w.sample(name, &[("state", state)], c.load(Ordering::Relaxed));
+        }
+    }
+    w.header(
+        "flyff_lua_memory_bytes",
+        "Bytes in use by each Lua state (five script families and npc); 0 for a family without a script.",
+        "gauge",
+    );
+    for (state, c) in LUA_STATES.iter().zip(&t.lua_memory) {
+        w.sample(
+            "flyff_lua_memory_bytes",
+            &[("state", state)],
+            c.load(Ordering::Relaxed),
+        );
+    }
+    w.header(
+        "flyff_dialog_requests_total",
+        "NPC dialog requests (ScriptDlg) by result: ok, throttled (400 ms), range, noscript, rejected, faulted (a Lua fault closed the window).",
+        "counter",
+    );
+    for (result, c) in DIALOG_RESULTS.iter().zip(&t.dialog_requests) {
+        w.sample(
+            "flyff_dialog_requests_total",
+            &[("result", result)],
+            c.load(Ordering::Relaxed),
+        );
     }
 }
 
@@ -626,6 +727,8 @@ fn render_lobby(w: &mut Writer, src: &MetricsSources) {
         "Logins by result (ok or the error code of 12 §16.1).",
         st.logins(),
     );
+    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18): the §12.2 name of the same counter
+    render_logins_alias(w, st);
     counters(
         w,
         "flyff_lobby_register_total",
@@ -1005,6 +1108,29 @@ fn render_assets(w: &mut Writer, assets: &AssetsState) {
         "flyff_cache_bytes",
         "Size of cache/.",
         snap.cache_bytes.iter().sum(),
+    );
+    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18; Plan/24 §8.10)
+    w.gauge(
+        "flyff_asset_inflight",
+        "Asset jobs running now.",
+        snap.inflight,
+    );
+    w.header(
+        "flyff_asset_cache_bytes",
+        "Size of cache/ by asset kind (other: files of no kind); the sum is flyff_cache_bytes.",
+        "gauge",
+    );
+    for k in AssetKind::ALL {
+        w.sample(
+            "flyff_asset_cache_bytes",
+            &[("kind", k.slug())],
+            snap.cache_bytes.get(k.index()).copied().unwrap_or(0),
+        );
+    }
+    w.sample(
+        "flyff_asset_cache_bytes",
+        &[("kind", "other")],
+        snap.cache_bytes.get(AssetKind::COUNT).copied().unwrap_or(0),
     );
     w.counter(
         "flyff_asset_write_errors_total",

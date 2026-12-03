@@ -3,6 +3,7 @@
 use super::broadcast_filtered;
 use super::filter::{ChatChannel, delivers};
 use crate::admin::chat_tap::{self, ChatChannel as TapChannel};
+use crate::chat::ingress::{SnoopKind, snoop_copy};
 use crate::ctx::{GameCtx, PlayerRef, Services};
 use crate::outbox::Audience;
 use flyff_common::ObjId;
@@ -20,8 +21,9 @@ fn dist2(a: Vec3, b: Vec3) -> f32 {
 
 /// `route::say` (21 §10.2): `ChatNtf{text}` with `obj_id = speaker` to every player that has the speaker in its
 /// view set, the speaker included (`Audience::NearInclSelf`), encoded once; in the quiz world only listeners
-/// within squared distance 10. `text` is already cleaned by `say_pipeline`. The snoop copy of 23 §6.12 (M8) is
-/// WP-GM-31's `snoop_copy` hook.
+/// within squared distance 10. `text` is already cleaned by `say_pipeline`. Then `snoop_copy(Say)` once per hearer
+/// the line reached, the speaker included (23 §6.12; the hearers are gathered only while a `/snoop` is active or
+/// the call recorder is on, so a server without spies pays nothing).
 pub fn say(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, text: &str) {
     let Some(core) = ctx.worlds.core(who.0) else {
         return;
@@ -29,6 +31,8 @@ pub fn say(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, text: &str
     let (world, pos) = (core.world, core.pos);
     let quiz = world.0 == WI_WORLD_QUIZ;
     let speaker = who.0;
+    let gather = svc.chat.snoop.has_spies() || svc.chat.snoop.is_recording();
+    let mut heard: Vec<ObjId> = Vec::new();
     broadcast_filtered(
         svc,
         ctx,
@@ -38,13 +42,30 @@ pub fn say(svc: &mut Services, ctx: &mut GameCtx<'_>, who: PlayerRef, text: &str
             text: text.to_owned(),
         },
         |_, listener, worlds| {
-            (!quiz
+            let keep = (!quiz
                 || worlds
                     .core(listener)
                     .is_some_and(|c| dist2(c.pos, pos) <= QUIZ_HEARING_D2))
-                && delivers(svc, worlds, listener, speaker, ChatChannel::Say)
+                && delivers(svc, worlds, listener, speaker, ChatChannel::Say);
+            if keep && gather {
+                heard.push(listener);
+            }
+            keep
         },
     );
+    let recording = svc.chat.snoop.is_recording();
+    for hearer in heard {
+        let character = ctx
+            .player(PlayerRef(hearer))
+            .and_then(|m| m.player())
+            .map(|p| p.ident.character_id);
+        // a hearer nobody watches needs no call (the recorder of the tests wants every one)
+        if let Some(c) = character
+            && (recording || svc.chat.snoop.snoopers_of(c).next().is_some())
+        {
+            snoop_copy(svc, ctx, SnoopKind::Say, who, c, text);
+        }
+    }
     // the admin console's chat tap (25 §4.9): the delivered text, after the ingress pipeline
     chat_tap::record(svc, ctx, who, TapChannel::Say, None, text);
 }

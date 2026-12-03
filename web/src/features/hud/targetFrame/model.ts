@@ -67,6 +67,9 @@ export interface TargetInput {
   readonly activeAttack: boolean;
   /** The monster prop hides its level (`dwHideLevel == 1`, vanilla frame). */
   readonly hideLevel?: boolean;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** The character id of a player target (the GM tooltip's `Player ID`). */
+  readonly idPlayer?: number;
 }
 
 export interface TargetEnv {
@@ -107,7 +110,7 @@ export interface TargetFrameModel {
   /** Job icon index (players) and element icon index (monsters with an element). */
   readonly jobIcon: number | null;
   readonly elementIcon: number | null;
-  /** The monster tooltip over the 200 x 30 strip: bold name then the plain lines; `null` for players and the vanilla frame. */
+  /** The tooltip over the 200 x 30 strip: bold name then the plain lines (monsters; for a GM viewer also players, with the inspection line and the object ids); `null` otherwise and for the vanilla frame. */
   readonly tooltip: { readonly name: string; readonly lines: readonly string[] } | null;
   /** The GM line under the gauge (vanilla frame, viewer GM). */
   readonly gmLine: string | null;
@@ -166,7 +169,8 @@ function additionalFrame(
       hp: env.viewerAuth >= AUTH_JOURNALIST ? centred(hpText, env.width, y - 3) : null,
       jobIcon: t.job,
       elementIcon: null,
-      tooltip: null,
+      // ---- help, notice, GM windows (task ui-help-gm): a GM viewer gets the inspection tooltip (Plan/45 §29 row `gm`; V15's compiled frame has none)
+      tooltip: env.viewerAuth >= AUTH_GAMEMASTER ? gmTooltip(t, env) : null,
       gmLine: null,
     };
   }
@@ -174,6 +178,7 @@ function additionalFrame(
   const lines = [`Element : ${ELEMENT_NAMES[element] ?? 'None'}`];
   if (element > 0) lines.push(`Effective Element : ${EFFECTIVE_ELEMENT_NAMES[element] ?? 'None'}`);
   lines.push(`Level : ${String(t.level)}`);
+  if (env.viewerAuth >= AUTH_GAMEMASTER) lines.push(`Object ID: ${String(t.id)}`);
   return {
     id: t.id,
     gauge,
@@ -190,6 +195,17 @@ function additionalFrame(
     tooltip: { name: t.name, lines },
     gmLine: null,
   };
+}
+
+/** The GM tooltip of a player target: the inspection line (empty until the `MoverFocusNtf` reply arrived) and the two ids that `/id`, `/rn <objId>` and `/EscapeReset <id>` need. */
+function gmTooltip(t: TargetInput, env: TargetEnv): NonNullable<TargetFrameModel['tooltip']> {
+  const info = env.gmInfo?.(t) ?? '';
+  const lines = [
+    ...(info === '' ? [] : [info]),
+    `Object ID: ${String(t.id)}`,
+    ...(t.idPlayer === undefined ? [] : [`Player ID: ${String(t.idPlayer)}`]),
+  ];
+  return { name: t.name, lines };
 }
 
 /** The vanilla frame: `Name <Lvl N>` at x + 50, no HP text, the GM line under the gauge. */

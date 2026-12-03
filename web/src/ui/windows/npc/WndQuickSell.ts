@@ -24,6 +24,7 @@ import { APP_INVENTORY } from '../../../gen/defs/resdata';
 import type { WndBase } from '../../wnd/WndBase';
 import { WndNeuz } from '../../wnd/WndNeuz';
 import type { QuickSellActions, QuickSellEntry, QuickSellView, ViewSource } from './ports';
+import { modelViewTrigger } from '../modelview/trigger';
 
 /** The window id of the grid (`m_wndctrlMerit.Create(.., 100)`). */
 export const WIDC_QUICK_GRID = 100;
@@ -72,6 +73,12 @@ export class WndQuickSell extends WndNeuz {
       const delegate: ItemGridDelegate = {
         // nothing is dragged out of the quick-sell list
         shortcutOf: () => null,
+        // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): a right double click shows the item in the model viewer
+        rightDblClick: modelViewTrigger(
+          this.env,
+          // the entry's `item` is the feature's inventory item (opaque here): it carries the item id
+          (slot) => (this.#view?.entries[slot]?.item as { itemId?: number } | undefined)?.itemId,
+        ),
         hover: itemHover({
           tooltip: this.#deps.tooltip,
           owner: this,

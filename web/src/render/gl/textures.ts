@@ -16,6 +16,7 @@ import { Prio } from '../../workers/priority';
 import type { DeviceCaps } from './caps';
 import {
   blobLevelData,
+  levelsToUpload,
   planBitmapUpload,
   planDdsUpload,
   planSfxUpload,
@@ -28,7 +29,8 @@ import {
   uploadSolidTexture,
 } from './dds';
 import { quantizeRgba5551 } from './sfxQuantize';
-import { SAMPLER_PRESETS, type SamplerPresetName } from './samplers';
+import { fullChainLength, SAMPLER_PRESETS, usesMips, type SamplerPresetName } from './samplers';
+import { GL } from './glConsts';
 import { view } from '../../wasm/decoders';
 import { type GpuAccounting, type UploadQueue } from './uploadQueue';
 
@@ -123,6 +125,11 @@ interface Entry {
   plan: UploadPlan | null;
   lastUsed: number;
   generation: number;
+  // ---- render-tiers (task render-tiers, WP-REND-35): re-loading a resident texture under changed options
+  /** Bumped by every `reload`: a reload whose number is not the current one was superseded (a second toggle) and is dropped. */
+  reloadGen: number;
+  /** A reload is in flight (its decode or its upload job has not finished). */
+  reloading: boolean;
   readonly listeners: Set<(h: TextureHandle) => void>;
   promise: Promise<TextureHandle>;
   resolve: (h: TextureHandle) => void;
@@ -259,6 +266,8 @@ export class TextureCache {
       plan: null,
       lastUsed: 0,
       generation: this.generation,
+      reloadGen: 0,
+      reloading: false,
       listeners: new Set(),
       promise,
       resolve,
@@ -334,7 +343,12 @@ export class TextureCache {
       );
   }
 
-  private enqueueUpload(entry: Entry, decoded: DecodedTexture): void {
+  /**
+   * Plans the upload of `decoded` with the CURRENT options and enqueues it. `reload` (render-tiers) is the reload number of a texture
+   * that is already resident: it keeps drawing its old GL texture, a failed plan or upload leaves it alone and a superseded reload is
+   * dropped.
+   */
+  private enqueueUpload(entry: Entry, decoded: DecodedTexture, reload?: number): void {
     let plan: UploadPlan;
     let data: LevelData | null = null;
     try {
@@ -355,19 +369,24 @@ export class TextureCache {
       }
     } catch (e) {
       if (decoded.kind === 'bitmap') decoded.bitmap.close();
+      if (reload !== undefined) {
+        if (entry.reloadGen === reload) entry.reloading = false;
+        return;
+      }
       this.fail(entry, e instanceof Error ? e.message : String(e));
       return;
     }
     const generation = entry.generation;
     this.deps.uploads.enqueue({
-      key: entry.key,
+      key: reload === undefined ? entry.key : `${entry.key}#reload`,
       prio: entry.prio,
       distance: entry.distance,
       bytes: plan.gpuBytes,
       run: () => {
         try {
           if (this.disposed || this.lost || entry.generation !== generation) return;
-          this.finishUpload(entry, plan, decoded, data);
+          if (reload !== undefined && entry.reloadGen !== reload) return; // superseded by a later toggle
+          this.finishUpload(entry, plan, decoded, data, reload !== undefined);
         } finally {
           if (decoded.kind === 'bitmap') decoded.bitmap.close();
         }
@@ -380,6 +399,7 @@ export class TextureCache {
     plan: UploadPlan,
     decoded: DecodedTexture,
     data: LevelData | null,
+    reload = false,
   ): void {
     try {
       const gl = this.deps.renderer.getContext();
@@ -391,15 +411,30 @@ export class TextureCache {
         anisotropyParam: this.deps.caps.anisotropyParam,
         checkErrors: this.deps.checkErrors ?? false,
       });
+      // a resident texture that is replaced (a reload under changed options) gives its GL object back; the accounting key is the same,
+      // so `set` corrects the bytes
+      const old = entry.gl;
       entry.gl = glTexture;
       entry.external.sourceTexture = glTexture;
+      if (old) gl.deleteTexture(old);
       entry.plan = plan;
       entry.gpuBytes = plan.gpuBytes;
       entry.state = 'ready';
       this.deps.accounting.set(entry.key, plan.gpuBytes);
+      if (reload) {
+        entry.reloading = false;
+        this.reloads++;
+        return;
+      }
       entry.resolve(this.handleOf(entry));
       this.notify(entry);
+      // the options may have changed while this upload waited in the queue
+      this.refresh(entry);
     } catch (e) {
+      if (reload) {
+        entry.reloading = false; // the old texture keeps drawing
+        return;
+      }
       this.fail(entry, e instanceof Error ? e.message : String(e));
     }
   }
@@ -458,6 +493,148 @@ export class TextureCache {
       last = entry;
     }
     return last ? this.take(last) : null;
+  }
+
+  // ---- render-tiers (task render-tiers, WP-REND-35): live anisotropy and full mip chains ---------------------------------
+
+  /** Reloads started and finished so far (probe `render.quality().textures.reloads`). */
+  reloads = 0;
+  /** Reloads started so far. */
+  reloadsStarted = 0;
+
+  /** What the cache plans new textures with now (`fullMips`, and the anisotropy clamped to the device): read back by the probe. */
+  appliedOptions(): { readonly fullMips: boolean; readonly anisotropy: number } {
+    return { fullMips: this.planOptions().fullMips, anisotropy: this.anisotropyNow() };
+  }
+
+  /** The anisotropy the live options ask for on this device (1 = off), clamped to the device maximum. */
+  private anisotropyNow(): number {
+    const o = this.planOptions();
+    return Math.max(1, Math.min(o.anisotropy, o.maxAnisotropy));
+  }
+
+  /** The levels the live options would upload for this plan's source (`fileLevels`, or the whole chain of a bitmap). */
+  private levelsNow(entry: Entry, plan: UploadPlan): number {
+    const available =
+      plan.path === 'bitmap' ? fullChainLength(plan.width, plan.height) : plan.fileLevels;
+    return levelsToUpload(SAMPLER_PRESETS[entry.preset], available, this.planOptions().fullMips);
+  }
+
+  /**
+   * One resident texture under the live options: the anisotropy parameter is set in place on its GL object (no re-upload; only a
+   * sampler that uses mips has one), and a texture whose old plan truncated the mip chain (or kept more than the new option wants) is
+   * reloaded. A pending reload that the new options no longer need is superseded.
+   */
+  private refresh(entry: Entry): void {
+    const plan = entry.plan;
+    if (entry.state !== 'ready' || !plan || !entry.gl || this.lost) return;
+    const param = this.deps.caps.anisotropyParam;
+    if (param !== null && !entry.sfx && usesMips(plan.minFilter)) {
+      const value = this.anisotropyNow();
+      if (plan.anisotropy !== value) {
+        const gl = this.deps.renderer.getContext();
+        const state = this.deps.renderer.state;
+        state.bindTexture(GL.TEXTURE_2D, entry.gl);
+        try {
+          gl.texParameterf(GL.TEXTURE_2D, param, value);
+        } finally {
+          state.unbindTexture();
+        }
+        entry.plan = { ...plan, anisotropy: value };
+      }
+    }
+    if (this.levelsNow(entry, plan) !== plan.levels.length) {
+      this.reload(entry);
+    } else if (entry.reloading) {
+      entry.reloadGen++; // the pending reload plans for options that are gone again
+      entry.reloading = false;
+    }
+  }
+
+  /**
+   * Applies a change of `anisotropy` or `fullMips` to the resident textures: every ready texture is brought to the live options
+   * (see {@link refresh}). Textures planned afterwards already read the live options. Returns what it did.
+   */
+  reapplyOptions(): { readonly anisotropy: number; readonly reloads: number } {
+    const before = this.reloadsStarted;
+    let aniso = 0;
+    for (const e of this.entries.values()) {
+      const had = e.plan?.anisotropy;
+      this.refresh(e);
+      if (had !== undefined && e.plan && e.plan.anisotropy !== had) aniso++;
+    }
+    return { anisotropy: aniso, reloads: this.reloadsStarted - before };
+  }
+
+  /**
+   * Loads a resident texture again under the live options. Does what `start` does EXCEPT that the entry stays `ready` and keeps its
+   * GL texture and `external.sourceTexture`: the old texture draws until the new one is uploaded and swapped in by `finishUpload`.
+   * `reloadGen` (not `generation`, which a context loss or an eviction bumps) lets a second toggle supersede the first.
+   */
+  private reload(entry: Entry): void {
+    const reload = ++entry.reloadGen;
+    entry.reloading = true;
+    this.reloadsStarted++;
+    const generation = entry.generation;
+    this.deps.loader
+      .load({ path: entry.path, sfx: entry.sfx, prio: entry.prio, distance: entry.distance })
+      .then(
+        (decoded) => {
+          if (this.disposed || entry.generation !== generation || entry.reloadGen !== reload) {
+            if (decoded.kind === 'bitmap') decoded.bitmap.close();
+            return;
+          }
+          this.enqueueUpload(entry, decoded, reload);
+        },
+        () => {
+          // the old texture keeps drawing; a failed reload is not a missing texture
+          if (entry.reloadGen === reload) entry.reloading = false;
+        },
+      );
+  }
+
+  /**
+   * A resident texture for the probe (`render.quality().textures`): the first ready `world` texture whose file has the longest mip chain,
+   * with the anisotropy and the level count read from its GL object. `null` when none is resident.
+   */
+  probeSample(): {
+    readonly path: string;
+    readonly anisotropy: number | null;
+    readonly levels: number;
+    readonly fileLevels: number;
+    readonly glLevels: number | null;
+    readonly reloading: boolean;
+  } | null {
+    let best: Entry | null = null;
+    for (const e of this.entries.values()) {
+      if (e.state !== 'ready' || !e.plan || !e.gl || e.preset !== 'world' || e.sfx) continue;
+      if (!usesMips(e.plan.minFilter) && e.plan.fileLevels <= 1) continue;
+      if (best === null || e.plan.fileLevels > (best.plan?.fileLevels ?? 0)) best = e;
+    }
+    const plan = best?.plan;
+    if (!best || !plan || !best.gl) return null;
+    const gl = this.deps.renderer.getContext();
+    const state = this.deps.renderer.state;
+    let anisotropy: number | null = null;
+    let glLevels: number | null = null;
+    state.bindTexture(GL.TEXTURE_2D, best.gl);
+    try {
+      const param = this.deps.caps.anisotropyParam;
+      if (param !== null) anisotropy = Number(gl.getTexParameter(GL.TEXTURE_2D, param));
+      glLevels = Number(gl.getTexParameter(GL.TEXTURE_2D, GL.TEXTURE_MAX_LEVEL)) + 1;
+    } catch {
+      // a context that cannot answer (lost, or a test double without getTexParameter): the plan numbers stand
+    } finally {
+      state.unbindTexture();
+    }
+    return {
+      path: best.path,
+      anisotropy,
+      levels: plan.levels.length,
+      fileLevels: plan.fileLevels,
+      glLevels,
+      reloading: best.reloading,
+    };
   }
 
   // ---- residency ----------------------------------------------------------------------------------------

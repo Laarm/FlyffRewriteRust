@@ -234,3 +234,106 @@
   margin: 0;
   padding-left: var(--s-4);
 }
+
+/* The content panels (Plan/25 section 7.3; WP-ADMIN-31): tokens only, so light and dark follow the theme. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.panel-banner {
+  margin: 0;
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--info-soft);
+}
+
+.panel-banner--off {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.panel-banner--error {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.panel-error {
+  color: var(--danger);
+}
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+
+.panel-actions-none {
+  margin: 0;
+}
+
+.panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.panel-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+}
+
+.panel-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.panel-fact dt {
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.panel-fact dd {
+  margin: 0;
+}
+
+.panel-mask {
+  font-family: var(--mono);
+  letter-spacing: 1px;
+}
+
+.panel-mask__bit.is-on {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.panel-arenas {
+  margin: 0;
+  padding-left: var(--s-4);
+}
+
+.panel-import {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+
+.panel-rowact {
+  display: inline-flex;
+  gap: var(--s-1);
+}

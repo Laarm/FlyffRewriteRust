@@ -32,6 +32,7 @@ import {
   type Texture,
 } from 'three';
 import type { RenderPass } from '../passes';
+import { GhostBelt } from './ghosts';
 
 export const MAX_RIBBONS = 32;
 export const MAX_NODES = 512;
@@ -143,6 +144,8 @@ export class TailBelt {
 export class TailMng {
   private readonly belts: (TailBelt | null)[] = [];
   private alive = 0;
+  // ---- render-trails (WP-REND-31): the yo-yo ghost belts (`CTailEffectModel`) live in the SAME 32 slots; they are aged by `stepGhosts`, not by `step`
+  private readonly ghostBelts: GhostBelt[] = [];
 
   /** `AddEffect`: a new ribbon, `null` when 32 exist. */
   add(texture: string, type = 1, fadeSpeed = DEFAULT_FADE_SPEED): TailBelt | null {
@@ -170,10 +173,52 @@ export class TailMng {
 
   clear(): void {
     this.belts.length = 0;
+    this.ghostBelts.length = 0;
     this.alive = 0;
   }
 
+  /** Arrow ribbons alive (ghost belts are counted by {@link slotsUsed} and {@link ghosts}). */
   get ribbons(): number {
+    return this.alive - this.ghostBelts.length;
+  }
+
+  // ---- render-trails (WP-REND-31)
+  /** `AddEffect(.., 100, 30)`: a ghost belt of the yo-yo mesh `mesh`, `null` when the 32 slots are in use. */
+  addGhost(mesh: string): GhostBelt | null {
+    if (this.alive >= MAX_RIBBONS) return null;
+    const belt = new GhostBelt(mesh);
+    this.ghostBelts.push(belt);
+    this.alive++;
+    return belt;
+  }
+
+  /** `Delete` of a ghost belt: it disappears at once. */
+  removeGhost(belt: GhostBelt): void {
+    const i = this.ghostBelts.indexOf(belt);
+    if (i < 0) return;
+    this.ghostBelts.splice(i, 1);
+    this.alive--;
+  }
+
+  /** `Process` of the ghost belts: one step (after the flights moved, before the frame is drawn). */
+  stepGhosts(): void {
+    for (const b of this.ghostBelts) b.step();
+  }
+
+  /** The ghost belts. */
+  get ghosts(): readonly GhostBelt[] {
+    return this.ghostBelts;
+  }
+
+  /** Live ghost nodes. */
+  get ghostNodes(): number {
+    let n = 0;
+    for (const b of this.ghostBelts) n += b.count;
+    return n;
+  }
+
+  /** Slots of the 32 in use (arrow ribbons and ghost belts). */
+  get slotsUsed(): number {
     return this.alive;
   }
 

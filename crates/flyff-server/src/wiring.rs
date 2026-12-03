@@ -7,7 +7,7 @@
 //! | [`build_game_handlers`] | S9, before `spawn_game_thread` | `GameInit.handlers` (session rules, client router, admin handler) | `CharacterRules` (character create/delete + the new-character template of 13 §24) around the M1 stub rules; the movement hooks | lobby-chars, world-flow (wraps its join/leave rules), feature WPs |
 //! | [`build_lobby`] | S11, after the HTTP state exists | the `LobbyPort` behind `/ws` and the `/api/*` router | `lobby::Lobby` (Hello, CharList, create, delete; lobby-chars) + the real `/api/bootstrap\|login\|register` over a `LobbyCore` (lobby-auth); `ServerOptions.use_stub_lobby` keeps the gateway tests' `StubLobby`; `EnterWorld` is world-flow's | lobby-auth, lobby-chars, world-flow |
 //! | [`run_account_cli`] | `flyff account ...` | the account CLI (12 §5.5) | `cli::account::run` (offline under the lock, or through the admin API) | server-ops (WP-AUTH-19, done) |
-//! | [`run_grant_cli`] | `flyff grant ...` | the grant CLI (23 §8.7) | "not available in this build yet" | doc 23 (WP-GM-27) |
+//! | [`run_grant_cli`] | `flyff grant ...` | the grant CLI (23 §8.7) | `cli::grant::run` (offline under the lock, or through the admin API) | gm-routes (WP-GM-27, done) |
 //!
 //! Each owner changes one line in the function of its hook (or the body of the function); `runtime.rs` is
 //! not edited again. [`RuntimeCtx`] carries what the hooks may need and grows by fields, never by renames.
@@ -15,7 +15,7 @@
 use crate::assets::AssetsState;
 use crate::cli::{AccountCmd, GrantArgs};
 use crate::config::{Config, ResolvedPaths};
-use crate::exit::{self, ExitStatusCode};
+use crate::exit::ExitStatusCode;
 use crate::gateway::{LobbyDeps, LobbyPort, StubLobby, StubOptions};
 use crate::http::HttpState;
 use crate::lobby::online::LobbyClock;
@@ -403,14 +403,10 @@ pub fn run_account_cli(cli: &crate::cli::Cli, cmd: &AccountCmd) -> ExitStatusCod
     crate::cli::account::run(cli, cmd)
 }
 
-/// `flyff grant ...` (Plan/23 §8.7): the handler is doc 23's (WP-GM-27, M8: `pending_grants` and the delivery
-/// of doc 19 do not exist yet), so the command parses its arguments (usage errors are exit 64) and then says so.
-#[allow(clippy::print_stderr)]
-pub fn run_grant_cli(_cli: &crate::cli::Cli, _args: &GrantArgs) -> ExitStatusCode {
-    eprintln!(
-        "flyff grant: not available in this build yet (it arrives with the grant delivery of M8, WP-GM-27)"
-    );
-    exit::FAILURE
+/// `flyff grant ...` (Plan/23 §8.7): queues a `pending_grants` row, offline under the instance lock or through the
+/// admin API of the running server (`cli::grant`, WP-GM-27). Usage errors are exit 64 (clap, before this runs).
+pub fn run_grant_cli(cli: &crate::cli::Cli, args: &GrantArgs) -> ExitStatusCode {
+    crate::cli::grant::run(cli, args)
 }
 
 /// Keeps the asset side reachable from hooks without importing the module (re-export for the owners).

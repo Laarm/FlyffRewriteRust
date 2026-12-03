@@ -7,6 +7,8 @@ import { registerBossHandlers } from './boss';
 import { registerFxHandlers } from './handlers';
 import { registerM7Handlers } from './m7';
 import { fxRuntime } from './runtime';
+// ---- render-trails (WP-REND-31)
+import { registerTrailHandlers } from './trails';
 
 export const fxModule: HandlerModule = {
   id: 'fx',
@@ -16,6 +18,8 @@ export const fxModule: HandlerModule = {
     // ---- render-audio-m7 (WP-REND-27): the boss triggers, the event balloon and the room papering
     const boss = registerBossHandlers(ctx, rt);
     const m7 = registerM7Handlers(ctx, rt);
+    // ---- render-trails (WP-REND-31): the sword-trail events
+    registerTrailHandlers(ctx, rt);
     if (!ctx.probe.sections().includes('fx')) {
       ctx.probe.extend('fx', {
         stats: () => ({ ...rt.stats }),

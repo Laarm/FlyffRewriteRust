@@ -18,6 +18,8 @@
 
 import { escapesEdit, killWindowAction, routeKeyDown, type KeyVerdict } from '../ui/wm/keyContract';
 import { GATED_CODES, modifierGateOpen, shouldPreventDefault } from './keymap';
+// ---- options (task ui-options, WP-INPUT-18): the effective keymap
+import type { Keymap } from './keymapModel';
 import type { KeyCode, KeyState, Modifiers } from './keys';
 
 /** `game`: in the world; `title`: login / character select / create; `none`: nothing of the input layer is active. */
@@ -57,6 +59,8 @@ export interface RouterDeps {
   focusChat(): boolean;
   /** `APP_STATE_CONFIRM`: Enter and Escape. */
   readonly statConfirm?: { yes(): void; cancel(): void };
+  /** The effective keymap (WP-INPUT-18): its gated codes decide which edge actions obey the modifier gate; absent = the compiled defaults. */
+  keymap?(): Keymap;
   /** The game side of a recorded key (`CWndWorld::OnKeyDown`: a movement key ends auto-attack). */
   onGameKeyDown?(code: KeyCode, mods: Modifiers): void;
   /** The key-up actions (§3.2 column U); only for keys that were the game's. */
@@ -186,7 +190,8 @@ export class InputRouter {
     }
     // movement and camera keys ignore modifiers (a held Ctrl is the PK modifier); letter and digit actions fire only with
     // Ctrl, Alt and Meta up (§3.2, PL-127), decided here at the key-down
-    d.keys.down(e.code, mods, !GATED_CODES.has(e.code) || modifierGateOpen(mods));
+    const gated = d.keymap ? d.keymap().gated() : GATED_CODES;
+    d.keys.down(e.code, mods, !gated.has(e.code) || modifierGateOpen(mods));
     d.onGameKeyDown?.(e.code, mods);
     this.cancelDefault(e, mods);
     return 'recorded';

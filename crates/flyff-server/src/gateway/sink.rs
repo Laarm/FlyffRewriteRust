@@ -7,10 +7,13 @@
 //! bytes the session is a slow consumer and the socket is closed with `4000 + REASON_SLOW_CONSUMER` without
 //! draining (no `Kick` frame fits).
 
+use super::netcount::SessionNet;
+use super::stats::GatewayStats;
 use bytes::Bytes;
 use flyff_common::rt::{CloseReason, KickReason, SessionSink, SinkError};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::Notify;
@@ -85,6 +88,9 @@ pub struct SinkShared {
     gate: Mutex<Option<VecDeque<Bytes>>>,
     max_frames: usize,
     max_bytes: usize,
+    // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18) ----
+    /// The packet counters of this socket (F-016): the reader records the inbound side, the writer the outbound.
+    pub net: SessionNet,
 }
 
 impl SinkShared {
@@ -104,6 +110,7 @@ impl SinkShared {
             gate: Mutex::new(None),
             max_frames: max_frames.max(1),
             max_bytes: max_bytes.max(1),
+            net: SessionNet::default(),
         });
         (shared, rx)
     }
@@ -165,6 +172,15 @@ impl SinkShared {
     /// `true` while game batches are held.
     pub fn is_gated(&self) -> bool {
         self.gate.lock().is_some()
+    }
+
+    /// The writer calls this with each frame it takes from the queue, before it writes it: counts the frame and
+    /// its messages per envelope tag in this socket's [`SessionNet`] and in the process counters `stats`
+    /// (`flyff_server_msgs_total`, 10 §12.2). Counting before the write means a client can never have received a
+    /// frame that the counters have not seen; a frame lost on a dying socket is over-counted by at most one.
+    /// Returns the number of messages counted.
+    pub fn count_out(&self, frame: &Bytes, stats: &GatewayStats) -> usize {
+        self.net.record_out(frame, stats)
     }
 
     /// The writer calls this after each frame it wrote.
@@ -268,6 +284,8 @@ impl SinkShared {
 #[derive(Clone)]
 pub struct WsSink {
     shared: Arc<SinkShared>,
+    /// The client address of the socket (`/ip`), when the creator knows it.
+    peer: Option<IpAddr>,
 }
 
 impl WsSink {
@@ -278,7 +296,14 @@ impl WsSink {
             SinkMode::Open => shared.open_gate(),
             SinkMode::Gated => shared.close_gate(),
         }
-        WsSink { shared }
+        WsSink { shared, peer: None }
+    }
+
+    /// This sink with the client address of its socket (`SessionSink::peer_ip`, read by `/ip`).
+    #[must_use]
+    pub fn with_peer(mut self, peer: IpAddr) -> WsSink {
+        self.peer = Some(peer);
+        self
     }
 
     /// The shared queue state.
@@ -294,5 +319,9 @@ impl SessionSink for WsSink {
 
     fn close(&self, reason: CloseReason) {
         self.shared.close(reason);
+    }
+
+    fn peer_ip(&self) -> Option<IpAddr> {
+        self.peer
     }
 }

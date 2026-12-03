@@ -16,6 +16,7 @@
 //! | [`api`] | the route catalogue, the gate, the area mounts, the session routes |
 //! | [`shared`] | [`shared::AdminShared`]: the state of the console that is not a request |
 //! | [`metrics`] | the `flyff_admin_*` counters |
+//! | [`netstats`] | `GET /admin/api/netstats`: the per-socket and process packet counters of the gateway (F-016, WP-OPS-18) |
 //! | [`totp`] | staff TOTP: HMAC/HOTP/TOTP, base32, the key URI, [`totp::TotpGuard`] (setups, replay rule, account lock; WP-ADMIN-28) |
 //! | [`ws`], [`ws_map`] | the admin WebSocket gateway `GET /admin/ws`: subscriptions, latest-wins slots, bounded queues, backpressure, session end; the per-subscription map encoder |
 //! | [`ops`] | [`AdminOps`]: the one object behind the console, the routes and the page (game commands, sessions, kick, shutdown) |
@@ -50,6 +51,7 @@ pub mod json;
 pub mod lines;
 pub mod logs;
 pub mod metrics;
+pub mod netstats;
 pub mod ops;
 pub mod players;
 pub mod reload;

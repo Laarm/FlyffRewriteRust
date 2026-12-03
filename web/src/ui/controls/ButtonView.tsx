@@ -5,7 +5,14 @@
 import { useSyncExternalStore, type CSSProperties } from 'react';
 import { rectHeight, rectWidth } from '../layout/geometry';
 import { WBS_CHECK, WBS_MENUITEM, WBS_NOCENTER, WBS_RADIO, WBS_TEXT } from '../layout/styles';
-import { FONT, fontStyle, lineHeight, textMetricsEpoch, textWidth } from '../text/fonts';
+import {
+  FONT,
+  type FontSpec,
+  fontStyle,
+  lineHeight,
+  textMetricsEpoch,
+  textWidth,
+} from '../text/fonts';
 import { cssColor } from '../text/markup';
 import { type Button, buttonFontColor, frame4, frame6 } from './Button';
 import { type Sprite, frameBackground } from './sprites';
@@ -27,14 +34,16 @@ function Caption({
   color,
   label,
   shadow,
+  font = text,
 }: {
   x: number;
   y: number;
   color: number;
   label: string;
   shadow?: boolean;
+  font?: FontSpec;
 }) {
-  const style: CSSProperties = { left: x, top: y, color: cssColor(color), ...fontStyle(text) };
+  const style: CSSProperties = { left: x, top: y, color: cssColor(color), ...fontStyle(font) };
   if (shadow) style.textShadow = '1px 1px 0 #000';
   return (
     <div className="bt-text" style={style}>
@@ -53,6 +62,7 @@ export function ButtonView({ control }: { control: Button }) {
   const highlight = control.isHighLight();
   const push = s.pushed;
   const color = buttonFontColor(s, highlight);
+  const labelFont = s.fitFont ?? text; // the room rule may have stepped the label of a check box or radio down
   const radio = (s.style & WBS_RADIO) !== 0;
   const check = (s.style & WBS_CHECK) !== 0;
   const kind = radio
@@ -112,9 +122,10 @@ export function ButtonView({ control }: { control: Button }) {
           />
           <Caption
             x={fw + 2}
-            y={Math.trunc(h / 2) - Math.trunc(lineHeight(text) / 2)}
+            y={Math.trunc(h / 2) - Math.trunc(lineHeight(labelFont) / 2)}
             color={color}
             label={s.text}
+            font={labelFont}
           />
         </div>
       );
@@ -138,7 +149,7 @@ export function ButtonView({ control }: { control: Button }) {
         <div className="bt-radio" style={{ borderColor: cssColor(color) }}>
           {s.checked && <div className="bt-radio-dot" style={{ background: cssColor(color) }} />}
         </div>
-        <Caption x={lineHeight(text) + 5} y={0} color={color} label={s.text} />
+        <Caption x={lineHeight(text) + 5} y={0} color={color} label={s.text} font={labelFont} />
       </div>
     );
   }
@@ -157,7 +168,7 @@ export function ButtonView({ control }: { control: Button }) {
             </svg>
           )}
         </div>
-        <Caption x={lineHeight(text) + 5} y={0} color={color} label={s.text} />
+        <Caption x={lineHeight(text) + 5} y={0} color={color} label={s.text} font={labelFont} />
       </div>
     );
   }

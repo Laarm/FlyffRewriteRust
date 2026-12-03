@@ -287,6 +287,15 @@ impl Outbox {
         self.by_player.get(&player).copied()
     }
 
+    /// The address of the peer behind the live sink of a session (`SessionSink::peer_ip`); `None` for an unknown
+    /// session, a lingering slot (no sink) and a sink that knows no address (`/ip`, Plan/23 row 36).
+    pub fn peer_ip(&self, sid: SessionId) -> Option<std::net::IpAddr> {
+        self.slots
+            .get(&sid)
+            .and_then(|slot| slot.sink.as_ref())
+            .and_then(|sink| sink.peer_ip())
+    }
+
     /// Number of slots.
     pub fn len(&self) -> usize {
         self.slots.len()

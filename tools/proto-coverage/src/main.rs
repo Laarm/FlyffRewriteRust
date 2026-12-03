@@ -27,6 +27,9 @@ struct Cli {
     /// ui_send_sites.csv (default: proto/legacy/ui_send_sites.csv).
     #[arg(long)]
     ui_sites: Option<PathBuf>,
+    /// ui_send_waivers.csv (default: proto/legacy/ui_send_waivers.csv; a missing file means no waivers).
+    #[arg(long)]
+    waivers: Option<PathBuf>,
     /// Client sources scanned for `// legacy-send:` markers, rule C9 (default: web/src; a missing directory skips C9).
     #[arg(long)]
     web_src: Option<PathBuf>,
@@ -75,6 +78,9 @@ fn real_main() -> Result<ExitCode> {
     }
     if let Some(p) = &cli.ui_sites {
         cfg.sites = p.clone();
+    }
+    if let Some(p) = &cli.waivers {
+        cfg.waivers = p.clone();
     }
     if let Some(p) = &cli.web_src {
         cfg.web_src = p.clone();
@@ -151,12 +157,13 @@ fn real_main() -> Result<ExitCode> {
     );
     if r.c9.ran {
         println!(
-            "  C9: {} marker lines for {} send functions in {} files; {} todo rows due by {}; {} unknown, {} malformed",
+            "  C9: {} marker lines for {} send functions in {} files; {} todo rows due by {}, {} waived; {} unknown, {} malformed",
             r.c9.marker_lines,
             r.c9.distinct_names,
             r.c9.marker_files,
             r.c9.due.values().map(Vec::len).sum::<usize>(),
             r.c9.current_milestone,
+            r.c9.waived.len(),
             r.c9.unknown_markers.len(),
             r.c9.malformed_markers.len()
         );

@@ -33,7 +33,7 @@ export const textsModule: FeatureModule = {
         if (a.type === 'put') {
           ui?.chat.putString(a.text, a.objId, a.color, a.style, a.speaker);
         } else if (a.type === 'caption') {
-          hudOf(ctx).caption(a.text, a.small, ctx.now());
+          hudOf(ctx).caption(a.text, a.small, ctx.now(), a.color);
           if (a.log) ui?.chat.logWindow()?.put(a.text, 0xffffffff);
         } else if (a.type === 'box') {
           ui?.msgbox.openUpper(a.text);

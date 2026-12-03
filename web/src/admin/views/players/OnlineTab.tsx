@@ -168,7 +168,7 @@ export function OnlineTab({ route }: TabProps) {
       header: T.online.columns.name,
       sortable: true,
       cell: (r) => (
-        <span className="adm-row">
+        <span className="adm-row adm-row--nowrap">
           <JobIcon job={r.job} size={20} />
           <strong>{r.name}</strong>
         </span>

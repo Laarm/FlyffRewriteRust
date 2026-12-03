@@ -1,6 +1,8 @@
 // The context menu of the map (Plan/25 section 3.11): a floating list of `MapAction`s at the pointer. It stays inside the window, closes on a click
-// elsewhere, on Escape, on scroll and when the window loses focus; arrows move, Enter chooses. A disabled item says why.
+// elsewhere, on Escape, on scroll and when the window loses focus; arrows move, Enter chooses. A disabled item says why. It is drawn in a
+// portal on <body> (`position: fixed`), so no panel or toolbar around the map can cut it off.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MapAction } from './InspectorActions';
 
 export interface ContextMenuProps {
@@ -74,7 +76,7 @@ export function ContextMenu({
     };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       ref={root}
       className="ctx-menu"
@@ -106,6 +108,7 @@ export function ContextMenu({
           </button>
         </div>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

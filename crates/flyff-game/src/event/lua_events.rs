@@ -166,6 +166,13 @@ impl EventLuaService {
         self.modifiers.lord_item = item;
     }
 
+    /// Stores the weather effect in the cached aggregates ([`EventModifiers::weather_effect`], 22 §4.3, §17.5): the
+    /// EXP composition multiplies `lua_weather_exp` only while it is on. Called by `event::weather` in the same
+    /// call as every change of the effect; a `refresh` keeps it (`with_lua_neutral`).
+    pub(crate) fn set_weather_effect(&mut self, on: bool) {
+        self.modifiers.weather_effect = on;
+    }
+
     /// The events that are running now (`GetEventList`), ascending by id.
     pub fn running(&self) -> &[RunningEvent] {
         &self.running

@@ -8,12 +8,12 @@
 //! | `GET /admin/api/status` | `StatusSnapshot` + build + the `/healthz` fields + the sessions per state |
 //! | `POST /admin/api/console` | `{line, as?}` -> `{lines, result}` (the grammar of `admin::lines`) |
 //! | `GET /admin/api/sessions?limit=` | `{gateway: [GatewaySessionInfo], in_world: [OnlineEntry]}` |
-//! | `GET /admin/api/netstats` | 501 until WP-OPS-18 |
+//! | `GET /admin/api/netstats?session=&limit=` | the packet counters of the gateway: totals, message types, one record per socket (`netstats::handler`, WP-OPS-18) |
 //! | `POST /admin/api/reload` | `{changed, overridden, restart_required, errors, warnings}` (`AdminOps::reload`, WP-OPS-16) |
 //! | `GET /admin/api/reload` | the same report for what a reload would do now, nothing applied, no audit (`reload_preview`) |
 //! | `POST /admin/api/shutdown` | `{countdown_s?, message?, cancel?}` -> `{countdown_s}` / `{}` |
 //! | `POST /admin/api/kick` | `{character?, account?, reason?}` -> `{affected}` |
-//! | `POST /admin/api/notice` | `{text}` -> `{}` |
+//! | `POST /admin/api/notice` | `{text}` -> `{affected}` |
 //! | `GET /admin/api/rates`, `PUT /admin/api/rates/{key}` | `[RateEntry]`, `{value: number or null}` -> `RateEntry` |
 //! | `GET /admin/api/events`, `PUT /admin/api/events/{id}` | `[EventEntry]`, `{state: 0..=255}` -> `EventEntry` |
 //! | `POST /admin/api/grants` | the alias of grants v2 (`api::items::grants_alias`, WP-ADMIN-20) |
@@ -61,7 +61,7 @@ pub fn mount(ops: &Arc<AdminOps>, report: &mut RouteReport) -> Router {
         .get("/admin/api/status", status)
         .post("/admin/api/console", console)
         .get("/admin/api/sessions", sessions)
-        .get("/admin/api/netstats", not_implemented_netstats)
+        .get("/admin/api/netstats", super::netstats::handler)
         .post("/admin/api/reload", reload)
         .get("/admin/api/reload", reload_preview)
         .post("/admin/api/shutdown", shutdown)
@@ -121,6 +121,19 @@ fn refused(text: &str) -> Response {
         StatusCode::BAD_REQUEST
     };
     error(status, "refused", text)
+}
+
+/// Closes the audit record of a mutating command (25 §10.1): `gm.command` `state: done` for a 2xx `resp`, `failed`
+/// otherwise, with the same `line` as the `requested` record. Every exit of a mutating handler after
+/// `audit_requested` goes through it (task gm-routes).
+fn closed(ops: &AdminOps, actor: AdminActor, line: &str, resp: Response) -> Response {
+    let result = if resp.status().is_success() {
+        "ok"
+    } else {
+        "error"
+    };
+    ops.audit_command(actor, line, result);
+    resp
 }
 
 // ---- handlers --------------------------------------------------------------------------------------------------
@@ -277,14 +290,6 @@ async fn sessions(
     )
 }
 
-async fn not_implemented_netstats() -> Response {
-    error(
-        StatusCode::NOT_IMPLEMENTED,
-        "not_implemented",
-        "per-message network statistics arrive with WP-OPS-18",
-    )
-}
-
 async fn reload(State(ops): State<Arc<AdminOps>>, Who(who): Who) -> Response {
     if let Err(e) = ops.audit_requested(who.actor(), "reload") {
         return e.into_response();
@@ -377,7 +382,14 @@ async fn outranked_online(
     rank::check_target(who, letter).err().map(|_| ())
 }
 
+// ---- the GM routes (doc 23 §8.3, task gm-routes) ----------------------------------------------------------------
+//
+// The four bodies refuse unknown fields (a typo such as `{"val": 3}` or `{"reson": ..}` is a 400, never a silent
+// reset or a lost reason); the audit line of a mutating command is the same text in its `requested` and in its
+// closing record, and `closed` writes the closing one on EVERY exit after `audit_requested`.
+
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct KickBody {
     character: Option<String>,
     account: Option<String>,
@@ -390,13 +402,21 @@ async fn kick(State(ops): State<Arc<AdminOps>>, Who(who): Who, body: Bytes) -> R
         Err(r) => return *r,
     };
     let actor = who.actor();
-    let line = format!(
-        "kick {}",
-        b.account
-            .as_deref()
-            .or(b.character.as_deref())
-            .unwrap_or("")
-    );
+    let target = b
+        .account
+        .as_deref()
+        .or(b.character.as_deref())
+        .unwrap_or("");
+    // `kick <name> [reason]`: the account form audits the reason too, although it cannot show it to the player
+    let mut line = String::from("kick");
+    if !target.is_empty() {
+        line.push(' ');
+        line.push_str(target);
+    }
+    if let Some(reason) = b.reason.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        line.push(' ');
+        line.extend(reason.chars().take(120));
+    }
     if let Err(e) = ops.audit_requested(actor, &line) {
         return e.into_response();
     }
@@ -470,19 +490,15 @@ async fn kick(State(ops): State<Arc<AdminOps>>, Who(who): Who, body: Bytes) -> R
             "give exactly one of character and account",
         )),
     };
-    match result {
-        Ok(affected) => {
-            ops.audit_command(actor, &line, "ok");
-            json_response(StatusCode::OK, &json!({"affected": affected}))
-        }
-        Err(r) => {
-            ops.audit_command(actor, &line, "error");
-            r
-        }
-    }
+    let resp = match result {
+        Ok(affected) => json_response(StatusCode::OK, &json!({"affected": affected})),
+        Err(r) => r,
+    };
+    closed(&ops, actor, &line, resp)
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NoticeBody {
     text: String,
 }
@@ -493,12 +509,16 @@ async fn notice(State(ops): State<Arc<AdminOps>>, Who(who): Who, body: Bytes) ->
         Err(r) => return *r,
     };
     let actor = who.actor();
-    if let Err(e) = ops.audit_requested(actor, "notice") {
+    // `notice <text>`: the text is cut to 200 characters; an empty one is audited (and refused by the game) as `notice`
+    let line = match b.text.trim() {
+        "" => "notice".to_owned(),
+        text => format!("notice {}", text.chars().take(200).collect::<String>()),
+    };
+    if let Err(e) = ops.audit_requested(actor, &line) {
         return e.into_response();
     }
-    match ops.notice(&b.text, actor).await {
+    let resp = match ops.notice(&b.text, actor).await {
         Ok(AdminOutput::Done { affected }) => {
-            ops.audit_command(actor, "notice", "ok");
             json_response(StatusCode::OK, &json!({"affected": affected}))
         }
         Ok(AdminOutput::Error(e)) => refused(&e),
@@ -508,7 +528,8 @@ async fn notice(State(ops): State<Arc<AdminOps>>, Who(who): Who, body: Bytes) ->
             "unexpected answer",
         ),
         Err(e) => ops_error(e),
-    }
+    };
+    closed(&ops, actor, &line, resp)
 }
 
 async fn rates(State(ops): State<Arc<AdminOps>>) -> Response {
@@ -528,9 +549,11 @@ async fn rates(State(ops): State<Arc<AdminOps>>) -> Response {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RateBody {
-    /// A number, or `null` / absent to go back to the default.
-    value: Option<f64>,
+    /// A number, or `null` to go back to the default. REQUIRED: as a plain `Value` a missing key is a serde error
+    /// (an `Option<f64>` could not tell an absent key from `null`, and `{}` or a typo would reset the override).
+    value: Value,
 }
 
 async fn set_rate(
@@ -543,38 +566,55 @@ async fn set_rate(
         Ok(b) => b,
         Err(r) => return *r,
     };
+    // `null` resets, a finite number sets; the text is what the client sent (`default` for `null`)
+    let (value, shown) = match &b.value {
+        Value::Null => (None, "default".to_owned()),
+        Value::Number(n) => match n.as_f64().filter(|f| f.is_finite()) {
+            Some(f) => (Some(f), n.to_string()),
+            None => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_request",
+                    "value is a number or null",
+                );
+            }
+        },
+        _ => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "bad_request",
+                "value is a number or null",
+            );
+        }
+    };
     let actor = who.actor();
-    if let Err(e) = ops.audit_requested(actor, &format!("rates {key}")) {
+    let line = format!("rates {key} {shown}");
+    if let Err(e) = ops.audit_requested(actor, &line) {
         return e.into_response();
     }
-    match ops
+    let resp = match ops
         .game(
             AdminCmd::SetRate {
                 key: key.clone(),
-                value: b.value,
+                value,
             },
             actor,
         )
         .await
     {
-        Ok(AdminOutput::Rates(rows)) => {
-            ops.audit_command(actor, &format!("rates {key}"), "ok");
-            match rows.first() {
-                Some(r) => json_response(StatusCode::OK, &json::rate_json(r)),
-                None => json_response(StatusCode::OK, &json!({})),
-            }
-        }
-        Ok(AdminOutput::Error(e)) => {
-            ops.audit_command(actor, &format!("rates {key}"), "error");
-            error(StatusCode::BAD_REQUEST, "refused", &e)
-        }
+        Ok(AdminOutput::Rates(rows)) => match rows.first() {
+            Some(r) => json_response(StatusCode::OK, &json::rate_json(r)),
+            None => json_response(StatusCode::OK, &json!({})),
+        },
+        Ok(AdminOutput::Error(e)) => error(StatusCode::BAD_REQUEST, "refused", &e),
         Ok(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             "unexpected answer",
         ),
         Err(e) => ops_error(e),
-    }
+    };
+    closed(&ops, actor, &line, resp)
 }
 
 async fn events(State(ops): State<Arc<AdminOps>>) -> Response {
@@ -594,6 +634,7 @@ async fn events(State(ops): State<Arc<AdminOps>>) -> Response {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EventBody {
     state: u8,
 }
@@ -609,29 +650,25 @@ async fn set_event(
         Err(r) => return *r,
     };
     let actor = who.actor();
-    if let Err(e) = ops.audit_requested(actor, &format!("events {id} {}", b.state)) {
+    let line = format!("events {id} {}", b.state);
+    if let Err(e) = ops.audit_requested(actor, &line) {
         return e.into_response();
     }
-    match ops
+    let resp = match ops
         .game(AdminCmd::SetEvent { id, state: b.state }, actor)
         .await
     {
-        Ok(AdminOutput::Events(rows)) => {
-            ops.audit_command(actor, &format!("events {id} {}", b.state), "ok");
-            match rows.first() {
-                Some(e) => json_response(StatusCode::OK, &json::event_json(e)),
-                None => json_response(StatusCode::OK, &json!({})),
-            }
-        }
-        Ok(AdminOutput::Error(e)) => {
-            ops.audit_command(actor, &format!("events {id} {}", b.state), "error");
-            error(StatusCode::BAD_REQUEST, "refused", &e)
-        }
+        Ok(AdminOutput::Events(rows)) => match rows.first() {
+            Some(e) => json_response(StatusCode::OK, &json::event_json(e)),
+            None => json_response(StatusCode::OK, &json!({})),
+        },
+        Ok(AdminOutput::Error(e)) => error(StatusCode::BAD_REQUEST, "refused", &e),
         Ok(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal",
             "unexpected answer",
         ),
         Err(e) => ops_error(e),
-    }
+    };
+    closed(&ops, actor, &line, resp)
 }

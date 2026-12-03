@@ -35,6 +35,16 @@ export function defineOptionsStore(registry: StoreRegistry): OptionsStore {
   });
 }
 
+/**
+ * Writes a pending change of the options store at once. `registry.defineStore` types the store as a plain `StoreApi`, the object
+ * is the `persistedStore` (which adds `flush()`); a store without one (a test double) is left alone. The tests and the sibling
+ * `audio-options` use it to read the stored JSON back without waiting for the 500 ms debounce.
+ */
+export function flushOptions(store: OptionsStore): void {
+  const flush = (store as unknown as { flush?: unknown }).flush;
+  if (typeof flush === 'function') (flush as () => void).call(store);
+}
+
 export interface RecordPort {
   get(): Readonly<Record<string, unknown>>;
   subscribe(fn: (value: Readonly<Record<string, unknown>>) => void): () => void;

@@ -3,7 +3,9 @@
 // one is registered a placeholder shows the state name. `Boot` shows the CSS-only boot screen with the status
 // of the boot steps; `Fatal` shows the L4 screen, which needs no game assets.
 
+import { lazy, Suspense } from 'react';
 import { useStore } from 'zustand';
+import { perfDebugEnabled } from '../debug/perfFlag';
 import { defineLoadingStore, LoadingLayer } from '../features/loading';
 import { UiLayer } from '../features/session';
 import { StoresProvider, useStoreSel } from '../stores/framework';
@@ -11,6 +13,13 @@ import type { ScreenState } from '../stores/screen';
 import type { BootStatusStore } from './bootStatus';
 import type { ClientContext } from './context';
 import { FatalScreen } from './FatalScreen';
+
+// ---- measure-client (task measure-client, WP-CLIENT-32): the performance overlay of `?debug=perf` is its own chunk, loaded only when the
+// flag is set (the boot path does not grow)
+const PerfOverlay = lazy(async () => {
+  const m = await import('../debug/PerfOverlay');
+  return { default: m.PerfOverlay };
+});
 
 export interface RootProps {
   readonly ctx: ClientContext;
@@ -32,6 +41,11 @@ export function Root({ ctx, status, onReload, onBackToLogin }: RootProps) {
       />
       <UiLayer ctx={ctx} />
       <LoadingLayer ctx={ctx} store={defineLoadingStore(ctx.stores.registry)} />
+      {perfDebugEnabled(location.search) && (
+        <Suspense fallback={null}>
+          <PerfOverlay probe={ctx.probe} />
+        </Suspense>
+      )}
     </StoresProvider>
   );
 }
@@ -130,6 +144,11 @@ function BootScreen({ ctx, status }: { ctx: ClientContext; status: BootStatusSto
           Fonts: {s.fonts.detail}
         </li>
       </ul>
+      {ctx.build.dev && (
+        <p>
+          <a href="/dev/three">three.js test page</a>
+        </p>
+      )}
     </main>
   );
 }

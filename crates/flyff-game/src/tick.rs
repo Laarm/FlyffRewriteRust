@@ -910,6 +910,8 @@ impl Game {
         self.run_one(n, 0)
     }
 
+    // ---- event soak (doc 22 §24, task m7-server-fixes, WP-EVENT-23) ----
+
     fn wait_for_step(&mut self) -> bool {
         while self.manual_pending == 0 {
             let TickDriver::Manual(rx) = &self.driver else {
@@ -1342,6 +1344,13 @@ impl Game {
             .store(self.sched.len() as u64, Ordering::Relaxed);
         self.publish_session_gauges();
         crate::stats_pub::publish_movement(&self.telemetry, &self.worlds.movement.stats);
+        // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18): the Lua and dialog counters for `/metrics`
+        crate::stats_pub::publish_lua(
+            &self.telemetry,
+            &mut self.tick_window.lua_pub,
+            &self.lua,
+            &self.services.npc.stats,
+        );
         // 25 §3.15: the admin views collect after the flush (read-only; pushes into the sinks of the connections)
         self.run_admin_views();
     }

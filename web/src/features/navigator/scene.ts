@@ -44,6 +44,8 @@ export interface NavInput {
   readonly marks: readonly MarkInput[];
   /** The destination arrow (`m_vDestinationArrow`, V15 `__IMPROVE_QUEST_INTERFACE`), `null` for none (optional: absent = none). */
   readonly destination?: { readonly x: number; readonly z: number } | null;
+  /** The `hh:mm:ss` of the remaining rainbow-race time (`CWndNavigator::OnDraw`, WP-CFEAT-48), `null` or absent = none. */
+  readonly raceClock?: string | null;
   readonly nowMs: number;
 }
 
@@ -79,6 +81,8 @@ export interface NavScene {
   /** `m_iFrame` of `NavPosition.inc`. */
   readonly markFrame: number;
   readonly heading: number;
+  /** The race clock text, drawn last at the lower right of the client rect (also over the fog of an indoor world); `null` for none. */
+  readonly raceClock: string | null;
 }
 
 /** The dots of the movers that the filters let through, in input order. */
@@ -127,6 +131,7 @@ export function buildScene(i: NavInput): NavScene {
     destination,
     markFrame: markFrame(i.nowMs),
     heading: i.heading,
+    raceClock: i.raceClock ?? null,
   };
 }
 

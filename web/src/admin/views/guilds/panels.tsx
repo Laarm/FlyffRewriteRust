@@ -1,4 +1,4 @@
-// The panels of the guild drawer (Plan/25 section 6.1): the roster, the bank, the bank log, the wars, the House placeholder and the history.
+// The panels of the guild drawer (Plan/25 section 6.1): the roster, the bank, the bank log, the wars, the House (WP-ADMIN-31) and the history.
 import { useEffect, useMemo, useState } from 'react';
 import type { ItemElem } from '../../../gen/proto/flyff/v1/item_types_pb';
 import { fetchPage } from '../../api/rest';
@@ -8,7 +8,6 @@ import {
   Button,
   Field,
   Menu,
-  NeedsFeature,
   Select,
   Table,
   usePagedList,
@@ -61,7 +60,7 @@ export function RosterPanel({
       id: 'name',
       header: G.roster.columns.name,
       cell: (m) => (
-        <span className="adm-row">
+        <span className="adm-row adm-row--nowrap">
           <JobIcon job={m.job} size={20} />
           <strong>{m.name}</strong>
         </span>
@@ -492,8 +491,41 @@ export function WarsPanel({ detail }: { readonly detail: GuildDetailView }) {
 
 // ---- house + history --------------------------------------------------------------------------------------------------------------
 
-export function HousePanel() {
-  return <NeedsFeature wp={G.drawer.houseWp} />;
+/** The House tab (WP-ADMIN-31): the guild house with its upkeep and days left, the furniture and the room, with a link to the Housing panel. */
+export function HousePanel({ detail }: { readonly detail: GuildDetailView }) {
+  const h = detail.house;
+  const H = G.house;
+  if (h === null) {
+    return (
+      <div className="plr-section" data-testid="guild-house">
+        <p className="adm-muted">{H.none}</p>
+        <a href="#/content/content?p=housing">{H.panelLink}</a>
+      </div>
+    );
+  }
+  return (
+    <div className="plr-section" data-testid="guild-house">
+      <dl className="plr-facts">
+        <dt>{H.upkeep}</dt>
+        <dd>
+          {h.expired || h.upkeep_until === null ? (
+            <Badge tone="danger">{H.expired}</Badge>
+          ) : (
+            <time title={`${h.upkeep_until.utc} UTC`}>{h.upkeep_until.local}</time>
+          )}
+        </dd>
+        <dt>{H.daysLeft}</dt>
+        <dd>{h.expired || h.days_left === null ? H.expired : H.days(h.days_left)}</dd>
+        <dt>{H.furniture}</dt>
+        <dd>{H.furnitureText(h.furniture_listed, h.furniture_installed)}</dd>
+        <dt>{H.nextExpiry}</dt>
+        <dd>{h.next_furniture_expiry === null ? '-' : h.next_furniture_expiry.local}</dd>
+        <dt>{H.room}</dt>
+        <dd>{h.layer_live ? H.roomText(h.players_inside) : H.roomClosed}</dd>
+      </dl>
+      <a href="#/content/content?p=housing">{H.panelLink}</a>
+    </div>
+  );
 }
 
 export function HistoryPanel({ id }: { readonly id: number }) {

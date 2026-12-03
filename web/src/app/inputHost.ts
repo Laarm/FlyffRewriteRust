@@ -4,7 +4,16 @@
 // `#world` canvas), subscribes the sim events it consumes, resets itself on world entry and exit, and publishes the debug
 // surface as `__flyffDebug.input`. The loop talks to the result through `ctx.input` (`InputApi`).
 
-import { defineOptionsStore, setOptionByPath } from '../features/options';
+import {
+  defineOptionsStore,
+  effectiveHidePets,
+  effectiveOffTarget,
+  setOptionByPath,
+} from '../features/options';
+// ---- options (task ui-options, WP-INPUT-18): the FPS display, the keymap store and fullscreen
+import { mountFpsOverlay } from '../features/options/fpsOverlay';
+import { createFullscreen, setFullscreen } from '../input/fullscreen';
+import { createKeymapStore } from '../input/keymapStore';
 import { fullUi } from '../features/common/module';
 import type { RenderViewReader } from '../game/renderView';
 import { APP_COMMUNICATION_CHAT } from '../gen/defs/resdata';
@@ -30,6 +39,8 @@ import { EntityKind } from '../game/entities';
 import { skillsRuntime } from '../game/combat/skills';
 import type { ClientContext } from './context';
 import { inputProvidersOf } from './inputProviders';
+// ---- closeOnMove (task m7-client-fixes)
+import { closeOnMove } from './moveClose';
 import type { Vec3LH } from '../render/types';
 import { isUiClaimed } from '../ui/wm/pointerClaims';
 
@@ -164,8 +175,9 @@ function optionsOf(ctx: ClientContext): InputDeps['options'] {
       cameraLock: o.input.cameraLock,
       autoAttack: o.input.autoAttack,
       zoomLimit: o.input.zoomLimit,
-      offTarget: o.input.offTarget,
-      offPets: o.render.hidePets,
+      // with `features.hide_pets` off both pet options are hidden AND treated as off (45 §27.2)
+      offTarget: effectiveOffTarget(ctx),
+      offPets: effectiveHidePets(ctx),
     };
   };
 }
@@ -341,6 +353,31 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
   const { canvas } = options;
   const win = options.win ?? window;
   const optionsStore = defineOptionsStore(ctx.stores.registry);
+  // ---- options (task ui-options, WP-INPUT-18): the rebinding data model (`flyff.keymap.v1`), fullscreen with the optional Keyboard Lock
+  // and the FPS display; the options window finds the controller through `fullscreenOf(ctx)`
+  const keymapStore = createKeymapStore();
+  const maybeWin: Partial<Window> = win;
+  const fullscreen = createFullscreen({
+    // (a test double of `window` may have no document: the controller then reports "not supported")
+    doc: (maybeWin.document ?? {}) as unknown as Parameters<typeof createFullscreen>[0]['doc'],
+    nav: (maybeWin.navigator ?? {}) as unknown as Parameters<typeof createFullscreen>[0]['nav'],
+    secure: maybeWin.isSecureContext === true,
+    warn: (m) => {
+      ctx.log.warn('input', m);
+    },
+  });
+  setFullscreen(ctx, fullscreen);
+  const syncLock = (): void => {
+    fullscreen.applyLock(optionsStore.getState().input.keyboardLock);
+  };
+  const offFullscreen = fullscreen.onChange(syncLock);
+  let lockWanted = optionsStore.getState().input.keyboardLock;
+  const offLock = optionsStore.subscribe((s) => {
+    if (s.input.keyboardLock === lockWanted) return;
+    lockWanted = s.input.keyboardLock;
+    syncLock();
+  });
+  const fps = mountFpsOverlay(ctx, { after: canvas });
   let boundCursor: object | null = null;
   const hooks: InputHooks = {
     toggleFps: () => {
@@ -451,6 +488,14 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
     localAttackStarted: () => {
       ctx.audio.cues?.localAttackStarted();
     },
+    // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49): a game master focused a player
+    gmFocus: (id) => {
+      inputProvidersOf(ctx).gmFocus?.(id);
+    },
+    // ---- closeOnMove, caption tint (task m7-client-fixes, Plan/43 §6.8): the windows that close while the avatar moves
+    closeOnMove: () => {
+      closeOnMove(ctx);
+    },
   };
   const deps: InputDeps = {
     now: () => ctx.now(),
@@ -500,6 +545,7 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
       cursor.setWorldCursor(id);
     },
     options: optionsOf(ctx),
+    keymap: () => keymapStore.get(),
     features: featuresOf(ctx),
     self: selfOf(ctx),
     cameraSubject: subjectOf(ctx),
@@ -568,12 +614,27 @@ export function installInputHost(ctx: ClientContext, options: InputHostOptions):
       if (input.core.followId === rec.objId) input.core.followId = null;
     }),
   );
-  ctx.probe.extend('input', input.debug);
+  ctx.probe.extend('input', {
+    ...input.debug,
+    /** The effective keymap with the problems and conflicts of the stored file (WP-INPUT-18). */
+    keymap: () => ({
+      file: keymapStore.file(),
+      bindings: keymapStore.get().bindings(),
+      appletHotkeys: keymapStore.get().appletHotkeys(),
+      problems: keymapStore.problems(),
+      conflicts: keymapStore.conflicts(),
+    }),
+  });
 
   return {
     input,
     dispose() {
       for (const off of offs) off();
+      offFullscreen();
+      offLock();
+      fullscreen.applyLock(false);
+      fps.dispose();
+      keymapStore.dispose();
       input.detach();
     },
   };

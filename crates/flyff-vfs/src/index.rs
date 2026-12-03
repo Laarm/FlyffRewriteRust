@@ -60,6 +60,9 @@ pub struct VfsEntry {
     pub mtime_ns: i64,
     /// The layer the file lives in.
     pub layer: Layer,
+    /// `xxh3_64` of the file bytes, set by [`Vfs::stamp_content`] (`assets.fingerprint_mode = "content"`,
+    /// Plan/24 §6.6, WP-WEB-23); `None` until then. The fingerprints then ignore `size` and `mtime_ns`.
+    pub content: Option<u64>,
 }
 
 /// A VFS problem (Plan/14 §2.5).
@@ -120,6 +123,7 @@ pub struct Vfs {
     dirs: BTreeSet<VfsPath>,
     notes: Vec<VfsNote>,
     cp1252_lossy: bool,
+    content_stamped: bool,
 }
 
 impl Vfs {
@@ -172,12 +176,36 @@ impl Vfs {
             dirs,
             notes,
             cp1252_lossy: false,
+            content_stamped: false,
         })
     }
 
     /// Sets the `data.cp1252_lossy` switch used by [`Self::read_text`] (default `false`, Plan/14 §2.6).
     pub fn set_cp1252_lossy(&mut self, on: bool) {
         self.cp1252_lossy = on;
+    }
+
+    /// Stamps the content hash of every indexed file (WP-WEB-23, `assets.fingerprint_mode = "content"`): `f` sees
+    /// the entries of BOTH layers (Resource first, then `overrides/`, each sorted) and returns the `xxh3_64` of
+    /// the file bytes, or `None` to leave an entry unstamped (an unreadable file, or a Resource file that an
+    /// override shadows and that nobody fingerprints). The call sets the flag read by
+    /// [`Self::is_content_stamped`]; from then on [`crate::SourceRecord`]s carry the hash and the data
+    /// fingerprint ignores `size` and `mtime_ns` of stamped files. The module does no I/O itself: the caller
+    /// (`flyff-assets::content_hashes::stamp_vfs`) reads the files.
+    pub fn stamp_content(&mut self, mut f: impl FnMut(&VfsEntry) -> Option<u64>) {
+        for e in self
+            .resource
+            .values_mut()
+            .chain(self.overrides.values_mut())
+        {
+            e.content = f(e);
+        }
+        self.content_stamped = true;
+    }
+
+    /// `true` once [`Self::stamp_content`] ran (even when it left some entries unstamped).
+    pub fn is_content_stamped(&self) -> bool {
+        self.content_stamped
     }
 
     /// The configuration the index was built from.
@@ -521,6 +549,7 @@ fn index_layer(
             size: meta.len(),
             mtime_ns: mtime_ns(&meta),
             layer,
+            content: None,
         };
         match files.get(&key) {
             None => {

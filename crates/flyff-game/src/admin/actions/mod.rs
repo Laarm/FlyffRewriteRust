@@ -21,11 +21,13 @@
 //! | [`guilds`] | `GuildCreate`, `GuildEdit`, `GuildDisband` (deferred: they answer when the batch committed) | 23 |
 //! | [`comm`] | `SetNoticeSchedule`, `SendNotice` | 27 |
 //! | [`server`] | `RunJob` | 26 |
+//! | [`content`] | `ContentAction`: the verbs of the content panels, `InstanceClose` | 31 |
 
 pub mod character;
 pub mod combat;
 pub mod comm;
 pub mod common;
+pub mod content;
 pub mod grants;
 pub mod guilds;
 pub mod items;
@@ -128,6 +130,7 @@ pub fn handles(cmd: &AdminCmd) -> bool {
             | AdminCmd::SetNoticeSchedule(_)
             | AdminCmd::SendNotice(_)
             | AdminCmd::RunJob(_)
+            | AdminCmd::ContentAction(_)
     )
 }
 
@@ -228,6 +231,7 @@ pub fn run(
         AdminCmd::SetNoticeSchedule(c) => comm::set_notice_schedule(svc, ctx, actor, c),
         AdminCmd::SendNotice(c) => comm::send_notice(svc, ctx, actor, c),
         AdminCmd::RunJob(c) => server::run_job(svc, ctx, actor, c),
+        AdminCmd::ContentAction(c) => content::content_action(svc, ctx, actor, c),
         // the older commands never come here (`handles` is false for them)
         other => AdminOutput::Error(format!(
             "{} is not a console command",

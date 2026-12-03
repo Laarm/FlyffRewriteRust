@@ -347,7 +347,10 @@ export class ChatWnd extends WndNeuz implements ChatTextTarget {
   override process(now: number): void {
     super.process(now);
     this.#updateRadios();
-    // the instant-help tips
+    // the instant-help tips; the lines of a lazy bundle arrive after `onInitialUpdate` read the port once, so the empty cache is read again at the tip tick (task ui-help-gm, A5)
+    if (this.#helpLines.length === 0 && now >= this.#helpAt && this.#host.instantHelp()) {
+      this.#helpLines = this.#host.ports().view.helpLines?.() ?? [];
+    }
     if (this.#helpLines.length > 0 && now >= this.#helpAt) {
       this.#helpAt = now + HELP_INTERVAL_MS;
       const prefix = this.#host.ports().view.helpPrefix?.() ?? this.#host.text(TID_SYS_HELP);
@@ -605,14 +608,22 @@ export class ChatWnd extends WndNeuz implements ChatTextTarget {
     return el ? (el.selectionStart ?? el.value.length) : this.edit.getString().length;
   }
 
-  /** `EN_RETURN`. */
+  /**
+   * `EN_RETURN` (WndCommunication.cpp:758-775): with the command list open and an entry selected, Enter completes the edit
+   * to that entry (and does not send) unless the typed text already is the entry.
+   *
+   * FIX (not in the original, D-009): the original compares the typed text with the entry as strings, so a command typed
+   * through its alias (`/ul`, `/id`, `/te`) can never be sent with Enter alone - the selected entry is the next name in the
+   * list (`unban`, `ignore`, `teleport`) and the edit is replaced by it. The typed text is also "already the command" when
+   * it is the entry in any case or a full name or alias of a command the issuer may use ({@link #isWholeCommand}).
+   */
   #onReturn(): void {
     let finished = true;
     const cmd = this.commandWnd;
     if (cmd) {
       const typed = this.edit.getString().slice(1);
       const picked = cmd.selectedName();
-      if (picked !== null && picked !== typed) {
+      if (picked !== null && !this.#isWholeCommand(typed, picked)) {
         this.edit.setString(`/${picked} `);
         this.edit.caretToEnd();
         finished = false;
@@ -620,6 +631,12 @@ export class ChatWnd extends WndNeuz implements ChatTextTarget {
       this.closeCommandList();
     }
     if (finished) this.#submit();
+  }
+
+  /** The text typed after the slash needs no completion: the selected entry in any case, or a full command token. */
+  #isWholeCommand(typed: string, picked: string): boolean {
+    if (typed.toLowerCase() === picked.toLowerCase()) return true;
+    return this.#host.ports().commands.isCommandToken?.(typed) === true;
   }
 
   /** Sends the line (history, `ChatActions.submit`, whisper partner) and hands the keyboard back. */

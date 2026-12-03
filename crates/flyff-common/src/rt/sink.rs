@@ -13,6 +13,13 @@ pub trait SessionSink: Send + 'static {
 
     /// Asks the I/O side to close the socket after the already-queued batches were written.
     fn close(&self, reason: CloseReason);
+
+    /// The address of the peer behind the socket, when the I/O side knows it (the gateway's `http::client_ip`
+    /// result, kept across a re-attach because a new socket builds a new sink). Read by `/ip` (Plan/23 row 36).
+    /// The default is `None`, so a sink that does not track an address needs no change.
+    fn peer_ip(&self) -> Option<std::net::IpAddr> {
+        None
+    }
 }
 
 /// Why [`SessionSink::send_batch`] failed.

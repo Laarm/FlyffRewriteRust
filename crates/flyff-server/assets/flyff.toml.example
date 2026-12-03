@@ -145,7 +145,8 @@
 
 [web]
 ## Serve /res and /gen without login (D6, PD-09). Keep the server on a private network: the assets
-## are proprietary.
+## are proprietary. false: the assets need a login, 24 §13; the owner on the host itself passes
+## (`admin.owner_loopback`).
 ## Owner: doc 24. Restart required.
 # public_assets = true
 ## HTML title of the client (NEUZ_TITLE).
@@ -201,7 +202,8 @@
 ## Seconds a /gen request waits for a build before 503.
 ## Values: 1..=600. Owner: doc 24. Restart required.
 # interactive_timeout_s = 30
-## Fingerprint inputs: file stats or content.
+## Fingerprint inputs: file stats or content. content: hashes of the file bytes, a prepared cache
+## is portable.
 ## Values: "stat" | "content". Owner: doc 24. Restart required.
 # fingerprint_mode = "stat"
 ## Per-land and per-skeleton pack endpoints (M8).
@@ -884,7 +886,9 @@
 ## Holy Cross caster gets 1 GC point when the target dies
 ## Legacy: ServerCommon.h:40 __HOLYCROSS_SUPPORT_GW. Owner: doc 21. Restart required.
 # holycross_support_gw = true
-## option to hide NPC speech
+## option to hide NPC speech: true offers the option "ignore NPC dialogue" (default off) and
+## honours it; false hides the option and an NPC always speaks (the define adds the option, its
+## check box and the two tests in OnChat)
 ## Legacy: ServerCommon.h:41 __IGNORE_NPC_DIALOGUE. Owner: doc 45. Restart required.
 # ignore_npc_dialogue = true
 ## block = BLOCK_MELEE + BLOCK_RANGE capped at gameplay.max_block_value; monsters never block
@@ -948,7 +952,10 @@
 ## couple proposal cooldown 0 (vanilla 86 400 s)
 ## Legacy: ServerCommon.h:61 __NO_COUPLE_CD. Owner: doc 21. Restart required.
 # no_couple_cd = true
-## guide pang removed (guide windows not built)
+## RESERVED, nothing to switch (D-024): true is the repack value and what the client always does,
+## the guide pang system is removed; the guide windows (APP_GUIDE, APP_GUIDE_SELECTION,
+## APP_GUIDE_TEXT, APP_INFOPANG, APP_TUTORIAL_VIEW) are not built in v1 (F-256 DROP), so false has
+## nothing to bring back and changes nothing
 ## Legacy: ServerCommon.h:62 __NO_GUIDESYSTEM. Owner: doc 45. Restart required.
 # no_guidesystem = true
 ## Hit of Penya costs no penya
@@ -1054,7 +1061,10 @@
 ## colourful character trails
 ## Legacy: ServerCommon.h:96 __TRAILS. Owner: doc 41. Restart required.
 # trails = true
-## centred taskbar menu
+## RESERVED, no visible effect (D-024): the define places the start menu at the left edge of the
+## taskbar window, without it at x = 0 for the taskbar position (the original fixes m_nPosition =
+## TASKBAR_BOTTOM and the taskbar is the full device width), the same place; the rewritten taskbar
+## is always at the bottom, full width, so both values open the menu at x = 0
 ## Legacy: ServerCommon.h:97 __UPDATE_TASKBAR. Owner: doc 42. Restart required.
 # update_taskbar = true
 ## job-coloured level-up SFX
@@ -1115,7 +1125,9 @@
 ## wrong-password lock 1 s / 5 s instead of 15 s / 15 min (PL-031)
 ## Legacy: ServerCommon.h:123 __WRONG_PW_FIX. Ledger: PL-031. Owner: doc 12. Restart required.
 # wrong_pw_fix = true
-## yo-yo SFX uses the equipped weapon mesh
+## yo-yo SFX uses the equipped weapon mesh: true copies the model of the thrower's right-hand
+## weapon into part 0 of the flying yo-yo effect (CreateSfxYoYo), false keeps the mesh the effect
+## brings
 ## Legacy: ServerCommon.h:124 __YOYO_MODEL_FIX. Owner: doc 41. Restart required.
 # yoyo_model_fix = true
 

@@ -150,7 +150,7 @@ export const T = {
   },
   content: {
     title: 'Content panels',
-    hint: 'One panel per system of the later phases. A panel shows its data and controls once its system exists.',
+    hint: 'One panel per system of Phase C. A panel shows the live state of its system (refreshed every 3 seconds) and the controls of the operator.',
     reads: 'It will show',
     actions: 'It will offer',
     readOnly: 'Read only.',

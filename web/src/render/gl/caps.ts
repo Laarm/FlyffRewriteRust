@@ -15,6 +15,8 @@ export interface DeviceCaps {
   readonly timerQuery: boolean;
   readonly maxTextureSize: number;
   readonly maxTextureUnits: number;
+  /** `MAX_SAMPLES` of the context (render-tiers, WP-REND-35): the largest multisample count of a renderbuffer / target; 0 when unknown. */
+  readonly maxSamples: number;
   /** `WEBGL_debug_renderer_info` strings ("" when unavailable). */
   readonly rendererString: string;
   readonly vendorString: string;
@@ -25,6 +27,12 @@ export interface DeviceCaps {
 export interface ProbeOptions {
   /** Test flag: behave as if `WEBGL_compressed_texture_s3tc` did not exist (forces the BC fallback). */
   readonly forceNoS3tc?: boolean;
+}
+
+/** A GL parameter as a non-negative finite number (a missing or odd answer is 0). */
+function finiteOr0(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
 const SOFTWARE_RE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
@@ -46,6 +54,7 @@ export function probeCaps(gl: WebGL2RenderingContext, options: ProbeOptions = {}
     timerQuery: gl.getExtension('EXT_disjoint_timer_query_webgl2') !== null,
     maxTextureSize: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)),
     maxTextureUnits: Number(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS)),
+    maxSamples: finiteOr0(gl.getParameter(gl.MAX_SAMPLES)),
     rendererString,
     vendorString,
     software: SOFTWARE_RE.test(rendererString),
@@ -63,6 +72,7 @@ export function fakeCaps(overrides: Partial<DeviceCaps> = {}): DeviceCaps {
     timerQuery: false,
     maxTextureSize: 8192,
     maxTextureUnits: 16,
+    maxSamples: 4,
     rendererString: 'fake',
     vendorString: 'fake',
     software: false,

@@ -14,6 +14,7 @@ pub mod admin_client;
 pub mod check;
 pub mod db;
 pub mod export;
+pub mod grant;
 pub mod prepare;
 pub mod quiz;
 

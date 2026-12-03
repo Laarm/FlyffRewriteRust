@@ -385,3 +385,82 @@ export const NULL_CUES: AudioCues = {
   dialogOpened: () => undefined,
   miniGame: () => undefined,
 };
+
+// ---- audio-conformance (task audio-conformance, WP-AUDIO-15) ---------------------------------------------------------------------
+/**
+ * The sound trigger catalogue of Plan/44 section 9 (43 rows: T01-T42 and T08h): the WP that owns the row, its milestone and the cue or
+ * observer that holds the rule. `objectAttrSound` is reserved and owns no row. `cueCatalogue.test.ts` checks that every row has a test
+ * and that the cues without a production caller are exactly the declared ones; no behaviour reads this table.
+ */
+export interface TriggerRow {
+  readonly id: string;
+  readonly wp: string;
+  readonly milestone: string;
+  readonly cue: string;
+}
+
+export const TRIGGER_CATALOGUE: readonly TriggerRow[] = [
+  { id: 'T01', wp: '06', milestone: 'M3', cue: 'bindings/sim: AttrSound (mover animation)' },
+  { id: 'T02', wp: '11', milestone: 'M5', cue: 'bindings/sim: AttrSound (ride/attachment)' },
+  { id: 'T03', wp: '10', milestone: 'M4', cue: 'bindings/sim: AttrSound (ctrl decor)' },
+  { id: 'T04', wp: '10, 06', milestone: 'M4', cue: 'bindings/sim: AttrSound (static decor)' },
+  { id: 'T05', wp: '06', milestone: 'M3', cue: 'bindings/sim: Footstep' },
+  { id: 'T06', wp: '07', milestone: 'M3', cue: 'cues.meleeHit (ground)' },
+  { id: 'T07', wp: '07', milestone: 'M3', cue: 'bindings/net: damage (AF_CRITICAL)' },
+  { id: 'T08', wp: '07, 11', milestone: 'M3', cue: 'cues.projectileImpact' },
+  { id: 'T08h', wp: '11', milestone: 'M5', cue: 'cues.hotAirPainTick' },
+  { id: 'T09', wp: '11', milestone: 'M5', cue: 'cues.skillEffectFired' },
+  { id: 'T10', wp: '11', milestone: 'M5', cue: 'cues.meleeHit (fly)' },
+  { id: 'T11', wp: '13', milestone: 'M7', cue: 'cues.bossMeleeSpecial' },
+  { id: 'T12', wp: '07', milestone: 'M3', cue: 'bindings/net: spawnNpc (boss within 30 m)' },
+  { id: 'T13', wp: '07', milestone: 'M3', cue: 'bindings/net: moverDeath (own)' },
+  { id: 'T14', wp: '07', milestone: 'M3', cue: 'bindings/net: setExperience (pre, level)' },
+  {
+    id: 'T15',
+    wp: '07, 11',
+    milestone: 'M3 / M5',
+    cue: 'bindings/net: setExperience, initSkillPoint (pre)',
+  },
+  { id: 'T16', wp: '11', milestone: 'M5', cue: 'bindings/net: setFxp (pre)' },
+  { id: 'T17', wp: '11', milestone: 'M5', cue: 'bindings/net: jobChanged' },
+  { id: 'T18', wp: '08', milestone: 'M3', cue: 'bindings/net: spawnItem' },
+  { id: 'T19', wp: '08', milestone: 'M3', cue: 'bindings/net: createItem' },
+  { id: 'T20', wp: '08', milestone: 'M3', cue: 'bindings/net: setPointParam (DST_GOLD)' },
+  { id: 'T21', wp: '08', milestone: 'M3', cue: 'bindings/net: doEquipNtf' },
+  {
+    id: 'T22',
+    wp: '11',
+    milestone: 'M5',
+    cue: 'bindings/net: doEquipNtf (ride) -> director.rideEquipped',
+  },
+  { id: 'T23', wp: '08', milestone: 'M3', cue: 'cues.groundDrop' },
+  { id: 'T24', wp: '10', milestone: 'M4', cue: 'cues.shopConfirm' },
+  { id: 'T25', wp: '08', milestone: 'M3', cue: 'cues.click (host.sound.click)' },
+  { id: 'T26', wp: '08', milestone: 'M3', cue: 'cues.moverClicked' },
+  { id: 'T27', wp: '10', milestone: 'M4', cue: 'cues.dialogOpened' },
+  { id: 'T28', wp: '07', milestone: 'M3', cue: 'bindings/net: playSound' },
+  { id: 'T29', wp: '07', milestone: 'M3', cue: 'bindings/net: playMusic' },
+  { id: 'T30', wp: '10', milestone: 'M4', cue: 'cues.upgradeResult' },
+  { id: 'T31', wp: '10', milestone: 'M4', cue: 'bindings/net: petLevelup, pet' },
+  { id: 'T32', wp: '10', milestone: 'M4', cue: 'bindings/net: petReleaseNtf' },
+  { id: 'T33', wp: '10', milestone: 'M4', cue: 'bindings/net: updateItem (UI_PETVIS_*)' },
+  {
+    id: 'T34',
+    wp: '11',
+    milestone: 'M5',
+    cue: 'bindings/net: partyMember (pre), partyChangeTroup',
+  },
+  { id: 'T35', wp: '12', milestone: 'M6', cue: 'bindings/net: setGuild' },
+  { id: 'T36', wp: '12', milestone: 'M6', cue: 'bindings/net: guildCombat (GC_GCSTATE)' },
+  { id: 'T37', wp: '12', milestone: 'M6', cue: 'cues.instantMessage' },
+  {
+    id: 'T38',
+    wp: '13',
+    milestone: 'M7',
+    cue: 'bindings/net: setQuest (pre), removeQuestNtf (pre)',
+  },
+  { id: 'T39', wp: '13, 10', milestone: 'M7', cue: 'cues.miniGame' },
+  { id: 'T40', wp: '07, 11', milestone: 'M3', cue: 'cues.localAttackStarted' },
+  { id: 'T41', wp: '07', milestone: 'M3', cue: 'cues.sfxCreated (withAudioFx)' },
+  { id: 'T42', wp: '07', milestone: 'M3', cue: 'cues.sfxCreated (T42 specials)' },
+];

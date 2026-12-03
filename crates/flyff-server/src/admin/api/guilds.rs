@@ -26,6 +26,7 @@
 
 use super::{ApiState, Routes};
 use crate::admin::api::IdemKey;
+use crate::admin::api::content::panels_dto::{house_brief_dto, house_dto};
 use crate::admin::auth::Who;
 use crate::admin::caps::Cap;
 use crate::admin::dto::{
@@ -206,6 +207,7 @@ fn to_row(r: &GameRow, names: &BTreeMap<GuildId, String>) -> GuildRow {
         pxp: r.pxp,
         war: to_war(r, names),
         created_at: r.created_at,
+        house: r.house.as_ref().map(house_brief_dto),
     }
 }
 
@@ -518,6 +520,9 @@ async fn detail_view(
             penya_in: d.log_tail.penya_in,
             penya_out: d.log_tail.penya_out,
         },
+        house: d.house.as_ref().map(house_dto).transpose().map_err(|e| {
+            ApiError::internal(&format!("the guild house does not map to its DTO: {e}"))
+        })?,
     })
 }
 

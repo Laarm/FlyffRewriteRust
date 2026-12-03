@@ -47,11 +47,15 @@ import type {
   ItemView,
   SkillTooltipComposer,
   TooltipComposers,
+  TooltipBadge,
   TooltipContent,
   TooltipExtra,
   TroupeTooltipComposer,
   UltimateBand,
 } from './types';
+
+/** The room a tooltip with badges adds to its width (`m_rectRender.right += 18`, `CToolTip::SetWorldMapMonsterInfo`). */
+export const BADGE_ROOM = 18;
 
 /** The item kinds that bring comparison tooltips (`IK2_WEAPON_DIRECT` ... `IK2_CLOTHWIG`, §9.3). */
 export const COMPARABLE_KIND2: readonly number[] = [
@@ -98,6 +102,8 @@ export interface TooltipBoxView {
   h: number;
   lines: readonly RichLine[];
   ultimate?: UltimateBand;
+  /** Pictures right of lines (the world-map monster tooltip, WP-CFEAT-48). */
+  badges?: readonly TooltipBadge[];
 }
 
 /** The visible tooltip(s). */
@@ -186,8 +192,9 @@ export class TooltipService {
 
   /**
    * `PutToolTip`: shows `content` for `owner`. A string is literal text (`CString` path, black); runs come from
-   * `parseMarkup` (the `CEditString` path). `ownerRect` is in virtual screen coordinates. A repeated call for the same
-   * owner and rect with the same text changes nothing.
+   * `parseMarkup` (the `CEditString` path). `ownerRect` is in virtual screen coordinates. A repeated call builds a NEW view and
+   * notifies (the observable compares by identity): a caller that polls de-duplicates (the world-map overlay does). `extra.badges`
+   * puts pictures right of lines and makes the box 18 px wider.
    */
   put(
     owner: object,
@@ -198,7 +205,11 @@ export class TooltipService {
   ): void {
     const runs =
       typeof content === 'string' ? plainRuns(content, DEFAULT_TEXT_COLOR) : [...content];
-    const c: TooltipContent = { runs, ...(extra.ultimate ? { ultimate: extra.ultimate } : {}) };
+    const c: TooltipContent = {
+      runs,
+      ...(extra.ultimate ? { ultimate: extra.ultimate } : {}),
+      ...(extra.badges && extra.badges.length > 0 ? { badges: extra.badges } : {}),
+    };
     this.#show(owner, ownerRect, pos, [c]);
   }
 
@@ -330,7 +341,11 @@ export class TooltipService {
       const runs = c.ultimate ? ultimateRuns(c.runs) : c.runs;
       const lines = layoutRich(runs, TOOLTIP_WRAP, FONT.text, true);
       const ext = textExtent(lines, cell);
-      return { c, lines, box: tooltipBox(ext.w, ext.h, lines.length) };
+      return {
+        c,
+        lines,
+        box: tooltipBox(ext.w + (c.badges ? BADGE_ROOM : 0), ext.h, lines.length),
+      };
     });
     const placed = placeTooltips(
       pos,
@@ -352,6 +367,7 @@ export class TooltipService {
           h: p.h,
           lines: l.lines,
           ...(l.c.ultimate ? { ultimate: l.c.ultimate } : {}),
+          ...(l.c.badges ? { badges: l.c.badges } : {}),
         },
       ];
     });

@@ -148,7 +148,7 @@ impl LobbyCore {
         if self.availability() != Availability::Open {
             return Err(LobbyErr::unavailable());
         }
-        if s.auth.maintenance && !s.maintenance_allow.contains(req.ip) {
+        if self.maintenance() && !s.maintenance_allow.contains(req.ip) {
             return Err(LobbyErr::unavailable());
         }
         // 4

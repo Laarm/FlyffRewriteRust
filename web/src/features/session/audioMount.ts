@@ -10,14 +10,15 @@
 
 import { audioDeps } from '../../app/hosts';
 import type { ClientContext } from '../../app/context';
-import { type Audio, createAudio } from '../../audio';
+import { type Audio, type AudioOptions, createAudio, parseNeuzIniAudio } from '../../audio';
 import { audioDataOf } from '../../audio/dataPort';
 import type { AudioData } from '../../audio/deps';
 import type { ClientDataIndex } from '../../data';
+import { CHATSTY } from '../../ui/chat/styles';
 import { Prio } from '../../workers/priority';
-import { audioOptionsPort, defineOptionsStore } from '../options';
+import { audioOptionsPort, defineOptionsStore, setOptionByPath } from '../options';
 
-/** The `ChatStyle` of system lines and the colour of client notices (yellow). */
+/** The colour of client notices (yellow). */
 const NOTICE_COLOR = 0xffffff00;
 
 export function createGameAudio(ctx: ClientContext): Audio {
@@ -49,7 +50,10 @@ export function createGameAudio(ctx: ClientContext): Audio {
     notice: (text) => {
       // one client-only system line; without a chat window (title screens) it goes to the log
       const chat = (ctx.ui as { chat?: { putString?: (...a: unknown[]) => void } } | null)?.chat;
-      if (typeof chat?.putString === 'function') chat.putString(text, null, NOTICE_COLOR, 0);
+      // ---- audio-options (task audio-options, WP-AUDIO-14): style SYSTEM, not 0 (the router gives style 0 no target, so the
+      // Ogg notice was recorded in the log but never shown); under the default etc mask it lands in the chat box
+      if (typeof chat?.putString === 'function')
+        chat.putString(text, null, NOTICE_COLOR, CHATSTY.SYSTEM);
       else ctx.log.info('audio', text);
     },
     onScreen: (fn) => ctx.machine.subscribe(fn),
@@ -76,6 +80,18 @@ export function createGameAudio(ctx: ClientContext): Audio {
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
           ctx.net.inbound.enqueue(bytes);
+        },
+      });
+      // ---- audio-options (task audio-options, WP-AUDIO-14): the audio lines of a `neuz.ini` text into the options store, one
+      // `setOptionByPath` per parsed key (e2e hook only; a later options button can call the same functions); returns what it set
+      Object.defineProperty(audio.probe, 'importNeuzIni', {
+        enumerable: true,
+        value: (text: string): Partial<AudioOptions> => {
+          const parsed = parseNeuzIniAudio(text);
+          for (const [key, value] of Object.entries(parsed)) {
+            setOptionByPath(options, `audio.${key}`, value);
+          }
+          return parsed;
         },
       });
     }

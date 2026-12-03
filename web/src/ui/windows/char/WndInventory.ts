@@ -61,6 +61,7 @@ import {
   wornPartAt,
 } from './inventoryLayout';
 import { PaperDoll, type PaperLayer } from './PaperDoll';
+import { modelViewTrigger } from '../modelview/trigger';
 import type {
   CorePreviewHandle,
   CorePreviewPort,
@@ -250,6 +251,8 @@ export class WndInventory extends WndNeuz {
           const item = this.#view.bag[slot] ?? null;
           if (item) this.#deps.actions.useItem(item, slot);
         },
+        // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): a right double click shows the item in the model viewer
+        rightDblClick: modelViewTrigger(this.env, (slot) => this.#view.bag[slot]?.itemId),
         hover: itemHover({
           tooltip: this.#deps.tooltip,
           owner: this,

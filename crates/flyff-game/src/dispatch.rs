@@ -96,6 +96,7 @@ pub(crate) fn admin_name(cmd: &AdminCmd) -> &'static str {
         AdminCmd::SetWeather(_) => "set weather",
         AdminCmd::RunJob(_) => "run job",
         AdminCmd::SetSpawnScale(_) => "set spawn scale",
+        AdminCmd::ContentAction(_) => "content action",
     }
 }
 

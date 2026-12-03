@@ -13,6 +13,17 @@ export interface LocalCommandCall {
 
 export type LocalCommand = (call: LocalCommandCall) => void;
 
+// ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+/**
+ * What a browser convenience of a `both` command answers (the server half runs too, 23 §3.10): `handled` = the browser did it and nothing is sent, `send` = send THIS line instead of the typed one,
+ * `undefined` = send the line as typed.
+ */
+export type ConvenienceResult =
+  { readonly kind: 'handled' } | { readonly kind: 'send'; readonly text: string };
+
+/** A convenience of a `both` row: runs at the moment the line is routed (it does its own effect, e.g. opens a window). */
+export type Convenience = (call: LocalCommandCall) => ConvenienceResult | undefined;
+
 export interface LocalCommands {
   /** Registers the handler of a command by its legacy table row (`GmCommand.row`). */
   set(row: number, fn: LocalCommand): void;
@@ -25,11 +36,16 @@ export interface LocalCommands {
    */
   setNamed(name: string, fn: LocalCommand): void;
   getNamed(name: string): LocalCommand | undefined;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** Registers the browser convenience of a `both` command by its legacy row: the `/ci`, `/id`, `/ip` and `/EscapeReset` rewrites. */
+  setConvenience(row: number, fn: Convenience): void;
+  getConvenience(row: number): Convenience | undefined;
 }
 
 interface Registry {
   readonly rows: Map<number, LocalCommand>;
   readonly named: Map<string, LocalCommand>;
+  readonly convenience: Map<number, Convenience>;
 }
 
 const registries = new WeakMap<ClientContext, Registry>();
@@ -38,10 +54,10 @@ const registries = new WeakMap<ClientContext, Registry>();
 export function localCommandsOf(ctx: ClientContext): LocalCommands {
   let r = registries.get(ctx);
   if (!r) {
-    r = { rows: new Map(), named: new Map() };
+    r = { rows: new Map(), named: new Map(), convenience: new Map() };
     registries.set(ctx, r);
   }
-  const { rows, named } = r;
+  const { rows, named, convenience } = r;
   return {
     set: (row, fn) => {
       rows.set(row, fn);
@@ -54,5 +70,10 @@ export function localCommandsOf(ctx: ClientContext): LocalCommands {
       named.set(name.toLowerCase(), fn);
     },
     getNamed: (name) => named.get(name.toLowerCase()),
+    // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+    setConvenience: (row, fn) => {
+      convenience.set(row, fn);
+    },
+    getConvenience: (row) => convenience.get(row),
   };
 }

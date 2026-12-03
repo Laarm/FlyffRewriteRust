@@ -37,6 +37,15 @@ import { SECRETROOM_CONTROLLERS } from './windows/secretroom/controllers';
 import { RAINBOW_CONTROLLERS } from './windows/rainbow/controllers';
 // ---- mini-games (ui-minigames, M7)
 import { MINIGAME_CONTROLLERS } from './windows/minigame/controllers';
+// ---- options (task ui-options, WP-UI-64/65)
+import { OPTIONS_CONTROLLERS } from './windows/options/controllers';
+// ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+import { HELP_CONTROLLERS } from './windows/help/controllers';
+import { GM_CONTROLLERS } from './windows/gm/controllers';
+import { MODELVIEW_CONTROLLERS } from './windows/modelview/controllers';
+import { FONTEDIT_CONTROLLERS } from './windows/fontedit/controllers';
+// ---- the standard dialogs (task ui-closure, WP-UI-68)
+import { FRAMEWORK_CONTROLLERS } from './msgbox/controllers';
 import { READABLE_CONTROLLERS } from './windows/readable/controllers';
 import { SIEGE_CONTROLLERS } from './windows/siege/controllers';
 import { SKILL_CONTROLLERS } from './windows/skills/controllers';
@@ -131,6 +140,15 @@ export const BUILT_CONTROLLERS: Readonly<Record<string, () => Promise<WndCtor>>>
   ...RAINBOW_CONTROLLERS,
   // ---- mini-games (ui-minigames, M7)
   ...MINIGAME_CONTROLLERS,
+  // ---- options (task ui-options, WP-UI-64/65)
+  ...OPTIONS_CONTROLLERS,
+  // ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+  ...HELP_CONTROLLERS,
+  ...GM_CONTROLLERS,
+  ...MODELVIEW_CONTROLLERS,
+  ...FONTEDIT_CONTROLLERS,
+  // ---- the standard dialogs (task ui-closure, WP-UI-68)
+  ...FRAMEWORK_CONTROLLERS,
 };
 
 function buildCatalog(): Record<string, CatalogEntry> {

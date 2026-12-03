@@ -45,6 +45,8 @@ export interface MenuFeature {
   registerFallback(fn: (mmi: number, args: MenuActionArgs) => boolean): () => void;
   /** Runs the action of `mmi` for a target now (`CWndWorld::OnCommand(mmi)`). */
   run(mmi: number, targetId: number): void;
+  /** The ids that have a registered action, ascending (the audit of the shipped menus, task ui-closure; the probe `npcMenu().actions` lists the same). */
+  actionIds(): number[];
   /** `ShowMoverMenu`: a click on a mover within reach. */
   onMoverClick(id: number, anchor: ScreenRect | null): void;
   /** `host.now()` of the last item dropped on the ground (`m_dwDropTime`), `null` for none. */
@@ -203,6 +205,7 @@ export function registerMenu(fc: FeatureContext): MenuFeature {
       };
     },
     run,
+    actionIds: () => [...actions.keys()].sort((a, b) => a - b),
     onMoverClick,
     lastDropAt: () => dropAt,
     setPlayerEnv(fn) {

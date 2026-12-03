@@ -10,7 +10,7 @@
 // Nothing here throws into a caller (44 §2.3): every failure is counted and logged at debug level.
 
 import type { Logger } from '../platform/log';
-import type { Unsubscribe } from '../platform/visibility';
+import { isHidden, type Unsubscribe } from '../platform/visibility';
 import { mirrorPos } from '../render/space';
 import {
   type AudioOptions,
@@ -126,6 +126,18 @@ export interface EngineDeps {
   readonly createContext?: () => AudioContextLike | null;
   /** The gesture event target (default `window`). */
   readonly target?: GestureTarget | null;
+  /**
+   * Whether the page is hidden right now (read ONCE at creation, WP-AUDIO-14: a page can load in a background tab, and no
+   * `visibilitychange` follows). Default: `isHidden()` of `platform/visibility.ts` (`false` outside a browser).
+   */
+  readonly hidden?: boolean;
+}
+
+/** The three bus gains the engine aims at (`applyGains`): master, SFX and BGM, hidden policy included (WP-AUDIO-14). */
+export interface TargetGains {
+  readonly master: number;
+  readonly sfx: number;
+  readonly bgm: number;
 }
 
 /** The unlock events (44 §4.2 step 1). */
@@ -203,9 +215,20 @@ export interface AudioEngine {
   setHidden(hidden: boolean): void;
   /** Applies a patch of options with 20 ms ramps. */
   setOptions(patch: Partial<AudioOptions>): void;
+  /**
+   * What the bus gains are aimed at: `masterGain`, `sfxGain * hiddenFactorSfx`, `bgmGain * hiddenFactorBgm` (the probe and the
+   * tests read this; the values of a param in the middle of a ramp are not stable to assert).
+   */
+  targetGains(): TargetGains;
   onState(fn: (state: AudioState) => void): Unsubscribe;
   /** Called synchronously inside the first user gesture (media-element priming, 44 §4.2 step 2). */
   onGesture(fn: () => void): Unsubscribe;
+  /**
+   * Arms the unlock listeners again (idempotent): the next click or key press calls the gesture listeners even though the context
+   * is running. A media element that was never primed (Safari unlocks them one by one) asks for it when its `play()` is refused
+   * (WP-AUDIO-14, F6); the listeners go away again once the gesture was seen with a running context.
+   */
+  awaitGesture(): void;
   /** Called once the context is running after a lock or interruption (the music player starts its pending track). */
   onRunning(fn: () => void): Unsubscribe;
   /** Counts an error under `reason` (and logs it once per reason at debug level). */
@@ -244,7 +267,7 @@ export function createAudioEngine(deps: EngineDeps): AudioEngine {
     readonly sfx: GainNodeLike;
     readonly bgm: GainNodeLike;
   } | null = null;
-  let hidden = false;
+  let hidden = deps.hidden ?? isHidden();
   let armed = false;
   let disposed = false;
   let options: AudioOptions = normalizeAudioOptions(readOptions());
@@ -315,12 +338,16 @@ export function createAudioEngine(deps: EngineDeps): AudioEngine {
   const hiddenFactorSfx = (): number => (hidden && !options.sfxInBackground ? 0 : 1);
   const hiddenFactorBgm = (): number => (hidden && !options.bgmInBackground ? 0 : 1);
 
+  const targetGains = (): TargetGains => ({
+    master: masterGain(options.masterStep),
+    sfx: sfxGain(options.sfxStep) * hiddenFactorSfx(),
+    bgm: bgmGain(options.bgmStep) * hiddenFactorBgm(),
+  });
+
   const applyGains = (immediate: boolean, targetStyle: boolean): void => {
     if (!ctx || !nodes) return;
     const { master, sfx, bgm } = nodes;
-    const m = masterGain(options.masterStep);
-    const s = sfxGain(options.sfxStep) * hiddenFactorSfx();
-    const b = bgmGain(options.bgmStep) * hiddenFactorBgm();
+    const { master: m, sfx: s, bgm: b } = targetGains();
     if (immediate) {
       safe('gain', () => {
         master.gain.value = m;
@@ -534,11 +561,16 @@ export function createAudioEngine(deps: EngineDeps): AudioEngine {
       options = next;
       applyGains(false, false);
     },
+    targetGains,
     onState(fn) {
       stateListeners.add(fn);
       return () => {
         stateListeners.delete(fn);
       };
+    },
+    awaitGesture() {
+      if (disposed || state === 'unavailable' || state === 'closed') return;
+      armUnlock();
     },
     onGesture(fn) {
       gestureListeners.add(fn);

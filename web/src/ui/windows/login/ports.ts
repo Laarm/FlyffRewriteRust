@@ -44,6 +44,8 @@ export interface PreviewRequest {
     | 'charCreate'
     | 'inventory'
     | 'statusPortrait'
+    /** The try-on viewer of the model view window (WP-UI-67): the paper doll's view, moved by `setView`. */
+    | 'tryOn'
     | 'beautyHair'
     | 'hairKind'
     | 'faceKind'
@@ -72,6 +74,8 @@ export interface PreviewHandleLike {
   setSubject(subject: unknown): void;
   /** The extra `RotY` of the model in degrees (the turntable of the beauty shops: `RotationY( g_tmCurrent / 1000 )`); optional. */
   setRotation?(degrees: number): void;
+  /** The viewer's view of the `tryOn` preset (41's `PreviewView`); `null` = the preset's camera. */
+  setView?(view: unknown): void;
   invalidate(): void;
   close(): void;
 }

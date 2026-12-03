@@ -14,6 +14,7 @@
 
 import { cutChars } from './text';
 import { findCommand, type GmCommand } from '../../gen/gm';
+import type { Convenience } from './commands';
 import { type WordFilter, filterOutgoing } from './wordFilter';
 
 export type LineRoute =
@@ -29,7 +30,12 @@ export type LineRoute =
   /** Refused with a system line (`/p` without a party). */
   | { readonly kind: 'refuse'; readonly tid: number }
   /** Send `ChatReq{text}`. */
-  | { readonly kind: 'send'; readonly text: string };
+  | { readonly kind: 'send'; readonly text: string }
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** A browser convenience of a `both` command answered "send THIS line instead" (`/ip` of the focused player ...): sent exactly like `send`. */
+  | { readonly kind: 'rewrite'; readonly text: string }
+  /** A browser convenience did it (`/ci` without arguments opened the window): nothing is sent. */
+  | { readonly kind: 'handled'; readonly command: GmCommand };
 
 export interface RouteDeps {
   /** `gameplay.chat_max_chars`. */
@@ -47,6 +53,11 @@ export interface RouteDeps {
   readonly clientFilter: () => WordFilter | null;
   /** `TID_GAME_PARTYNOTCHAT`. */
   readonly partyNotChatTid: number;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** The browser convenience of a `both` row (`LocalCommands.getConvenience`); absent = none. */
+  readonly convenience?: (row: number) => Convenience | undefined;
+  /** The command table lookup (default `findCommand`): a test injects a table with a row the generated one lacks. */
+  readonly find?: (token: string) => GmCommand | undefined;
 }
 
 /** Steps 1 and 2: left trim, the 120-scalar cut. */
@@ -80,12 +91,21 @@ export function routeLine(raw: string, d: RouteDeps): LineRoute {
   line = rewriteReply(line, d.lastWhisperer());
   if (line.startsWith('/')) {
     const { token, args } = tokenize(line);
-    const cmd = token === '' ? undefined : findCommand(token);
+    const cmd = token === '' ? undefined : (d.find ?? findCommand)(token);
     if (cmd && d.authority() >= cmd.minAuth && d.hasLocalNamed?.(cmd.name) === true) {
       return { kind: 'local', command: cmd, args, line };
     }
     if (cmd?.side === 'client' && d.authority() >= cmd.minAuth && d.hasLocal(cmd.row)) {
       return { kind: 'local', command: cmd, args, line };
+    }
+    // ---- help, notice, GM windows (task ui-help-gm): the browser convenience of a `both` command, after the named override and before the party-chat refusal
+    if (cmd?.side === 'both' && d.authority() >= cmd.minAuth) {
+      const answer = d.convenience?.(cmd.row)?.({ args, line });
+      if (answer?.kind === 'handled') return { kind: 'handled', command: cmd };
+      if (answer?.kind === 'send') {
+        const f = d.clientFilter();
+        return { kind: 'rewrite', text: f ? filterOutgoing(answer.text, f) : answer.text };
+      }
     }
     if (isPartyChat(token) && d.partyMembers() < 2) {
       return { kind: 'refuse', tid: d.partyNotChatTid };

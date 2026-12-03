@@ -55,6 +55,9 @@ export interface FocusKinds {
   guildWarMap?(): boolean;
   /** `features.targetsave`. */
   targetSave?(): boolean;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-CFEAT-49)
+  /** The mover is a PLAYER (`IsPlayer()`): the GM focus send of `World.cpp:349-358` applies to players only. */
+  isPlayer?(id: number): boolean;
 }
 
 export interface TargetingSink {
@@ -124,7 +127,11 @@ export class Targeting {
     this.sink.clearQuestDestination?.();
     const old = this.focus;
     if (old !== null && this.kinds.isMover(old)) this.focusOld = old;
-    if (id === old) return false;
+    if (id === old) {
+      // ---- help, notice, GM windows (task ui-help-gm): a re-click on the focused player refreshes the GM inspection (`SendMoverFocus` runs for EVERY call, `World.cpp:349-358`)
+      this.#gmFocus(id, send);
+      return false;
+    }
     // the claim on the old target ends (the server clears `id_targeter`) while it lives
     if (old !== null && this.kinds.isMover(old) && this.isLive(old) && send) this.send(old, 1);
     if (id !== null) {
@@ -136,7 +143,15 @@ export class Targeting {
     }
     this.focus = id;
     this.sink.focusChanged?.({ old, next: id, send });
+    this.#gmFocus(id, send);
     return true;
+  }
+
+  /** `SendMoverFocus` for a player target (the sink answers only for a game master): the end of `SetObjFocus`, after the focus changed. */
+  #gmFocus(id: number | null, send: boolean): void {
+    if (send && id !== null && this.kinds.isMover(id) && this.kinds.isPlayer?.(id) === true) {
+      this.sink.gmFocus?.(id);
+    }
   }
 
   // ---- server-driven focus (§7.3) ------------------------------------------------------------------------------------

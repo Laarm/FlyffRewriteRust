@@ -13,6 +13,7 @@
 // The hook is the provider of the placement feature (`inputProvidersOf( ctx ).deploy`); without it every method answers "not mine" and the world behaves as before.
 
 import type { Vec3LH } from '../render/types';
+import { KeyAction } from './keymap';
 import { GROUND_PICK_RANGE, pickRayLH, RAY_TERRAIN } from './picking';
 import type { InputCore } from './worldTick';
 
@@ -53,10 +54,17 @@ export class DeployRouting {
 
   /** `PageUp` / `PageDown` key-up: `true` = the angle moved by 45 degrees. */
   pageKey(code: string): boolean {
-    if (code !== 'PageUp' && code !== 'PageDown') return false;
+    // the furniture follows the zoom keys of the keymap (the hook gets the canonical `PageUp` / `PageDown`)
+    const km = this.c.keymap();
+    const canonical = km.codes(KeyAction.ZoomIn).includes(code)
+      ? 'PageUp'
+      : km.codes(KeyAction.ZoomOut).includes(code)
+        ? 'PageDown'
+        : null;
+    if (canonical === null) return false;
     const hook = this.c.deps.hooks?.deploy;
     if (hook?.active() !== true) return false;
-    hook.pageKey(code);
+    hook.pageKey(canonical);
     return true;
   }
 

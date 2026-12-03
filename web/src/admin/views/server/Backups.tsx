@@ -1,6 +1,6 @@
 // Server -> Backups & maintenance (Plan/25 section 9.7; WP-ADMIN-26): the backup files with "Backup now", "Verify" and a download
 // that only authority P gets, and only from the host itself unless `admin.allow_backup_download_remote` is on; the maintenance mode
-// (phase-gated on WP-AUTH-18: the state is shown, the toggle says what is missing); shutdown with a countdown and message, cancel,
+// (WP-AUTH-18: the state and a switch for `act.server`, `PUT /admin/api/maintenance` through a confirmation); shutdown with a countdown and message, cancel,
 // and "Restart" only when a supervisor started the server (systemd `NOTIFY_SOCKET` / `INVOCATION_ID`). Restore stays a command
 // line operation with the server stopped: the page shows the command.
 import { useState } from 'react';
@@ -12,7 +12,6 @@ import {
   Button,
   ErrorState,
   Field,
-  NeedsFeature,
   NumberInput,
   Skeleton,
   Table,
@@ -216,6 +215,7 @@ function Backups() {
 }
 
 function Maintenance() {
+  const canServer = useCan('act.server');
   const snap = useSnapshot(
     (signal) => rest.get<MaintenanceResponse>('/admin/api/maintenance', { signal }),
     'maintenance',
@@ -225,6 +225,23 @@ function Maintenance() {
     return <ErrorState error={snap.error} onRetry={snap.reload} />;
   if (snap.data === null) return <Skeleton lines={2} />;
   const m = snap.data;
+  const turn = (enabled: boolean): void => {
+    void runConfirmed({
+      title: enabled ? T.backups.maintenanceOnTitle : T.backups.maintenanceOffTitle,
+      message: enabled ? T.backups.maintenanceOnHint : T.backups.maintenanceOffHint,
+      confirmLabel: enabled ? T.backups.maintenanceTurnOn : T.backups.maintenanceTurnOff,
+      danger: enabled,
+      reason: 'optional',
+      run: (given) =>
+        rest.put<MaintenanceResponse>(
+          '/admin/api/maintenance',
+          mutation({ enabled }, given.reason, given.confirm),
+        ),
+      success: enabled ? T.backups.maintenanceIsOn : T.backups.maintenanceIsOff,
+    }).then(() => {
+      snap.reload();
+    });
+  };
   return (
     <section className="adm-stack" aria-label={T.backups.maintenance}>
       <h3 className="adm-h3">{T.backups.maintenance}</h3>
@@ -235,12 +252,18 @@ function Maintenance() {
         {m.allow_ips.length > 0 && (
           <span className="adm-muted">allowed addresses: {m.allow_ips.join(', ')}</span>
         )}
+        {canServer && (
+          <Button
+            variant={m.enabled ? 'secondary' : 'danger'}
+            onClick={() => {
+              turn(!m.enabled);
+            }}
+          >
+            {m.enabled ? T.backups.maintenanceTurnOff : T.backups.maintenanceTurnOn}
+          </Button>
+        )}
       </div>
-      {!m.available && (
-        <NeedsFeature wp={m.needs} title="Maintenance toggle">
-          {T.backups.maintenanceNeeds}
-        </NeedsFeature>
-      )}
+      <p className="adm-muted">{T.backups.maintenanceHint}</p>
     </section>
   );
 }

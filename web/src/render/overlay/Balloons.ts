@@ -229,8 +229,22 @@ export const EMOTICON_ATLAS: Readonly<Record<'chat' | 'dialog', string>> = {
   dialog: 'theme/texdialogemoticon.inc',
 };
 
+// ---- render-env (doc 41 §19.6, task render-env)
+/**
+ * `GetNumber()` of the two emoticon atlases (`texDialogEmoticon.inc`: `number 9`, `texChatEmoticon.inc`: `number 29`): used until the
+ * atlas bundle is loaded and answers the real count (`OverlayAssets.count`).
+ */
+export const EMOTICON_COUNT: Readonly<Record<'chat' | 'dialog', number>> = { chat: 29, dialog: 9 };
+
 export class BalloonLayer {
+  /**
+   * The number of sprites of an emoticon set: `AddEmoticon` / `AddEmoticonUser` ignore an index at or above it and change NOTHING (the
+   * previous balloon stays). The overlay renderer points it at the loaded atlas.
+   */
+  emoticonCount: (set: 'chat' | 'dialog') => number = (set) => EMOTICON_COUNT[set];
   readonly #entries = new Map<number, Entry>();
+  /** Movers whose quest mark is hidden: a TEXT balloon hides it (`AddMessage`: `m_bShowQuestEmoticon = FALSE`), an emoticon alone does not. */
+  readonly #hidesMark = new Set<number>();
   readonly #vendors = new Map<number, VendorTitle>();
   readonly #meter: TextMeter;
   readonly #rng: () => number;
@@ -255,21 +269,35 @@ export class BalloonLayer {
       size,
       untilMs: nowMs + BALLOON_LIFETIME_MS,
     });
+    this.#hidesMark.add(id);
   }
 
-  /** `AddEmoticon` / `AddEmoticonUser`. */
-  addEmoticon(id: number, set: 'chat' | 'dialog', index: number, nowMs: number): void {
+  /**
+   * `AddEmoticon` / `AddEmoticonUser`: an index at or above the atlas count (`GetNumber()`; `!100` of the chat, `DLGEMOT_TEAR` 9 of the dialog
+   * set) draws nothing and changes nothing - the previous balloon stays; returns whether the emoticon was taken. The quest mark of the
+   * mover is NOT touched (`AddTexture` never sets `m_bShowQuestEmoticon`): a text balloon that an emoticon replaced keeps it hidden until the
+   * emoticon runs out.
+   */
+  addEmoticon(id: number, set: 'chat' | 'dialog', index: number, nowMs: number): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.emoticonCount(set)) return false;
     this.#entries.set(id, { type: 'emoticon', set, index, untilMs: nowMs + BALLOON_LIFETIME_MS });
+    return true;
   }
 
-  /** `RemoveMessage` / `ClearMessage(obj)`. */
+  /** `RemoveMessage` / `ClearMessage(obj)`: the quest mark shows again. */
   remove(id: number): void {
     this.#entries.delete(id);
+    this.#hidesMark.delete(id);
   }
 
-  /** The mover shows a balloon (the quest emoticon stays hidden meanwhile). */
+  /** The mover shows a balloon or an emoticon. */
   has(id: number): boolean {
     return this.#entries.has(id);
+  }
+
+  /** The quest mark of the NPC stays hidden: a text balloon was said (`m_bShowQuestEmoticon == FALSE`) and has not run out or been cleared. */
+  hidesQuestMark(id: number): boolean {
+    return this.#hidesMark.has(id);
   }
 
   /** `AddVendorMessage`: the title strip above an open shop (line breaks become spaces). */
@@ -299,12 +327,14 @@ export class BalloonLayer {
   removeFor(id: number): void {
     this.#entries.delete(id);
     this.#vendors.delete(id);
+    this.#hidesMark.delete(id);
   }
 
   /** `ClearAllMessage`: the world changed. */
   clear(): void {
     this.#entries.clear();
     this.#vendors.clear();
+    this.#hidesMark.clear();
   }
 
   /** Drops what timed out (a quest emoticon of the mover shows again); returns the ids. */
@@ -313,6 +343,7 @@ export class BalloonLayer {
     for (const [id, e] of this.#entries) {
       if (nowMs >= e.untilMs) {
         this.#entries.delete(id);
+        this.#hidesMark.delete(id);
         gone.push(id);
       }
     }

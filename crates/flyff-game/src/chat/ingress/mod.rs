@@ -27,7 +27,7 @@ pub use audit::{AuditTap, PrivateKind, audit_private};
 pub use markup::{has_item_buff, markup_text};
 pub use mode::{is_mode, is_mode_of, is_shout_full, mute_text};
 pub use pipelines::{Ingress, LenRule, channel_text, preprocess, say_pipeline, shout_pipeline};
-pub use snoop::{SnoopCall, SnoopKind, SnoopState, snoop_copy};
+pub use snoop::{SnoopCall, SnoopKind, SnoopState, copy_line, on_leave, snoop_copy};
 
 /// `Services.chat`: the chat tables built at start-up (23 §13 Q6).
 #[derive(Debug, Default)]

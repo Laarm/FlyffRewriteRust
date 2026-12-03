@@ -9,6 +9,7 @@
 //! |---|---|
 //! | [`kinds`] | [`AssetKind`], [`AssetBuilder`] and its job/file types, [`Priority`], prewarm steps (§7.1, §7.2, §7.5) |
 //! | [`fp`] | [`Fp`] and the fingerprint formulas (§6.1-§6.3) |
+//! | [`content_hashes`] | `assets.fingerprint_mode = "content"`: `stamp_vfs`, the `index/content-hashes.bin` memo (§6.6, WP-WEB-23) |
 //! | [`cache`] | the `cache/` directory: atomic writes, W8 storage rule, lookup, sweep, budget (§8) |
 //! | [`check`] | [`check::binary_corpus`]: the threaded binary-format corpus runner of `flyff check` (30 §17.1, WP-FMT-12) |
 //! | [`pool`] | [`AssetPool`]: niced workers, three priority queues, promotion, start-up workers (§7.4) |
@@ -31,6 +32,7 @@ pub mod build;
 pub mod cache;
 pub mod check;
 pub mod clock;
+pub mod content_hashes;
 pub mod derived;
 pub mod error;
 pub mod fp;

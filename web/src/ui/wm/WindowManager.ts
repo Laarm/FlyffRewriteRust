@@ -246,6 +246,14 @@ export class WindowManager implements WindowManagerApi {
   /** Optional collaborators set by later work packages. */
   rectStore: WindowRectStore | null = null;
   skillTreeEsc: SkillTreeEscHook | null = null;
+  // ---- help, notice, GM windows (task ui-help-gm, WP-UI-66/67, WP-CFEAT-49)
+  /** The "?" title-bar button (`WTBID_HELP`): opens the instant-help window of the applet's help key (set by `ui.help`). */
+  helpInstant: ((key: string) => void) | null = null;
+  /** A right double click on an occupied item-grid slot (`CWndItemCtrl::OnRButtonDblClk`): shows the item in the model viewer (set by `ui.modelView`). */
+  modelViewItem: ((itemId: number) => void) | null = null;
+  /** The one-item "Letter Edit" menu of a writable text control while the player has the Font Edit buff (set by `ui.fontEdit`; used by `EditCtrl`). */
+  fontEditMenu: { available(control: WndBase): boolean; show(control: WndBase): void } | null =
+    null;
   /** Probe: does a UI `<input>`/`<textarea>` have DOM focus? (`isEditFocused`) */
   editFocusProbe: () => boolean = defaultEditFocusProbe;
   /** Set by the drag controller (WP-UI-12): receives the end of every shortcut drag. */
@@ -901,7 +909,8 @@ export class WindowManager implements WindowManagerApi {
     if (info.button === 2) {
       if (rectContains(sc, pt) || this.#capture === w) {
         this.#pressed = w;
-        w.onRButtonDown?.(ptClient, info);
+        if (double) w.onRButtonDblClk?.(ptClient, info);
+        else w.onRButtonDown?.(ptClient, info);
       }
       return;
     }

@@ -13,6 +13,7 @@
 import type { ClientContext } from '../../app/context';
 import {
   APP_POST,
+  APP_POST_DELETE_CONFIRM,
   APP_POST_READ,
   APP_REQUESTING_POST,
   APP_TRADE_GOLD,
@@ -439,7 +440,26 @@ export const mailModule: FeatureModule = {
       releaseDraft();
       if (ui) ui.wm.get(APP_TRADE_GOLD, 'quantity')?.destroy();
     };
-    fc.transactional.register({ id: 'mail', reasons: 'all', close });
+    /** An attached item or one of the windows of the family (`ui.mail.closeAll`) exists. */
+    const mailUp = (): boolean => {
+      if (draftState.get().objId !== null) return true;
+      const ui = fullUi(ctx);
+      return (
+        ui !== null &&
+        [APP_POST_DELETE_CONFIRM, APP_POST_READ, APP_REQUESTING_POST, APP_POST].some((app) =>
+          ui.wm.isOpen(app),
+        )
+      );
+    };
+    fc.transactional.register({
+      id: 'mail',
+      reasons: 'all',
+      // a walking avatar runs this on every tick (`closeOnMove`): the draft write below would notify its subscribers 60 times a second
+      close: (reason) => {
+        if (reason === 'Moved' && !mailUp()) return;
+        close();
+      },
+    });
 
     const api: MailFeature = {
       store,

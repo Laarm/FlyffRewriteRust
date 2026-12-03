@@ -18,7 +18,8 @@ use serde::Serialize;
 pub enum ServerStatus {
     /// Logins are accepted.
     Open,
-    /// `auth.maintenance`, or the persistence layer is degraded (logins answer 109 either way).
+    /// The maintenance mode is on (`LobbyCore::maintenance`: `auth.maintenance`, `/maintenance`, the admin page), or the
+    /// persistence layer is degraded (logins answer 109 either way).
     Maintenance,
     /// A graceful shutdown started.
     ShuttingDown,
@@ -94,7 +95,7 @@ impl LobbyCore {
             super::Availability::Degraded => return ServerStatus::Maintenance,
             super::Availability::Open => {}
         }
-        if s.auth.maintenance {
+        if self.maintenance() {
             ServerStatus::Maintenance
         } else if self.registry.in_world() > s.auth.max_in_world {
             ServerStatus::Full

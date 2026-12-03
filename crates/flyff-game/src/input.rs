@@ -10,6 +10,7 @@ use crate::admin::actions::{
     character::EditCharacter,
     combat::{DespawnArea, DespawnObject, Heal, KillObject, Resurrect},
     comm::{SendNotice, SetNoticeSchedule},
+    content::ContentAction,
     grants::{CancelPendingGrant, CancelPendingRemoval, GrantBatch, GrantedReport},
     guilds::{EditGuild, GuildCreate, GuildDisband},
     items::{AdjustGold, PetAction, RemoveItem},
@@ -621,8 +622,10 @@ pub enum AdminCmd {
     SetWeather(SetWeather),
     /// Run a scheduler job now (WP-ADMIN-26).
     RunJob(RunJob),
-    /// Scale a respawn line for a while (WP-ADMIN-31, MAY).
+    /// Scale a respawn line for a while (WP-ADMIN-31, MAY; cut: it stays a `not_implemented` stub).
     SetSpawnScale(SetSpawnScale),
+    /// A verb of a content panel (WP-ADMIN-31) → [`AdminOutput::Lines`]: the state before and after.
+    ContentAction(ContentAction),
 }
 
 /// Status line of `flyff status` / `/admin/api/status` (Plan/23 §8.2).

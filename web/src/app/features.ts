@@ -20,6 +20,10 @@ import {
   RAINBOW_M7_FEATURE_MODULES,
   // ---- mini-games, tickets, attendance, GC 1:1 (ui-minigames, M7)
   MINIGAMES_M7_FEATURE_MODULES,
+  // ---- options (task ui-options, M8)
+  OPTIONS_M8_FEATURE_MODULES,
+  // ---- help, notice, GM windows (task ui-help-gm, M8)
+  HELP_GM_M8_FEATURE_MODULES,
   ITEMS_M4_FEATURE_MODULES,
   ITEMUSE_M4_FEATURE_MODULES,
   LORD_M7_FEATURE_MODULES,
@@ -29,7 +33,6 @@ import {
   PARTY_M5_FEATURE_MODULES,
   PETS_M4B_FEATURE_MODULES,
   PVP_M5_FEATURE_MODULES,
-  OPTIONS_M8_FEATURE_MODULES,
   QUEST_M7_FEATURE_MODULES,
   RELATION_M6_FEATURE_MODULES,
   SCREEN_FEATURE_MODULES,
@@ -98,8 +101,10 @@ export const FEATURE_MODULES: HandlerModule[] = [
   ...RAINBOW_M7_FEATURE_MODULES,
   // ---- mini-games, tickets, attendance, GC 1:1 (ui-minigames, M7)
   ...MINIGAMES_M7_FEATURE_MODULES,
-  // ---- the options window (M8)
+  // ---- options (task ui-options, M8)
   ...OPTIONS_M8_FEATURE_MODULES,
+  // ---- help, notice, GM windows (task ui-help-gm, M8)
+  ...HELP_GM_M8_FEATURE_MODULES,
 ];
 
 /** 4. Observers: 44 audio (Pre/Fx), debug probe counters (Fx). */

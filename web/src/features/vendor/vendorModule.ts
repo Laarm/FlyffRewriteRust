@@ -291,6 +291,19 @@ function registerVendor(fc: FeatureContext): VendorFeature {
     ui.vendor.closeBuy();
     ui.vendor.closeChat();
   };
+  /** The own shop, a visited shop, the room or one of the windows of the family exists. */
+  const anythingOpen = (): boolean => {
+    const s = store.getState();
+    if (s.open || s.stopping || s.browse !== null || s.chat.open || hasGoods()) return true;
+    const ui = fullUi(ctx);
+    return (
+      ui !== null &&
+      (ui.vendor.vendor() !== null ||
+        ui.vendor.sell() !== null ||
+        ui.vendor.buy() !== null ||
+        ui.vendor.chat() !== null)
+    );
+  };
 
   /** The chat window of the shop (the owner's second page, the room's members and lines). */
   const chatPorts: VendorChatPorts = {
@@ -744,8 +757,10 @@ function registerVendor(fc: FeatureContext): VendorFeature {
   fc.transactional.register({
     id: 'vendor',
     reasons: 'all',
-    close: () => {
+    close: (reason) => {
       const ui = fullUi(ctx);
+      // a walking avatar runs this on every tick (`closeOnMove`): nothing open means no store write and no version bump
+      if (reason === 'Moved' && !anythingOpen()) return;
       ui?.vendor.vendor()?.destroy();
       closeDialogs();
       store.setState(resetAll(store.getState()));

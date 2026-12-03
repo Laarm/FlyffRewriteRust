@@ -62,7 +62,7 @@ export function CharactersTab({ route }: TabProps) {
       header: T.characters.columns.name,
       sortable: true,
       cell: (c) => (
-        <span className="adm-row">
+        <span className="adm-row adm-row--nowrap">
           <JobIcon job={c.job} size={20} />
           <strong>{c.name}</strong>
         </span>

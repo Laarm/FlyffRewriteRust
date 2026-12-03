@@ -25,6 +25,7 @@ pub mod ai;
 pub mod audit;
 pub mod buff;
 pub mod chat;
+pub mod client_ui;
 pub mod combat;
 pub mod config;
 pub mod ctx;

@@ -7,6 +7,7 @@
 //! list as an opaque string. Conventions as in [`super::dto`]: enums `snake_case`, ids `u32`, response types always
 //! write every key (`null` when empty), request types accept a missing optional field.
 
+use super::api::content::panels_dto::{GuildHouseBriefDto, GuildHouseDto};
 use super::dto::{CharacterId, GuildId, GuildRank};
 use super::dto_players::ContainerView;
 use serde::{Deserialize, Serialize};
@@ -108,6 +109,8 @@ pub struct GuildRow {
     pub war: Option<GuildWarState>,
     /// Creation time (unix seconds).
     pub created_at: i64,
+    /// What the list column "house" shows; `null` for a guild without a house (WP-ADMIN-31).
+    pub house: Option<GuildHouseBriefDto>,
 }
 
 // ---- the wizard's metadata ------------------------------------------------------------------------------------------
@@ -241,6 +244,8 @@ pub struct GuildDetailView {
     pub bank_hidden: bool,
     /// The log rows the game keeps in memory per kind.
     pub log_tail: GuildLogTail,
+    /// The guild house, when the guild has one: what the drawer's House tab shows (WP-ADMIN-31).
+    pub house: Option<GuildHouseDto>,
 }
 
 // ---- the bank log and the wars --------------------------------------------------------------------------------------

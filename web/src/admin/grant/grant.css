@@ -491,13 +491,8 @@ h4.grant-h {
 }
 
 .grant-suggest {
-  position: absolute;
-  z-index: 5;
-  top: 100%;
-  right: 0;
-  left: 0;
-  max-height: 260px;
-  margin: 2px 0 0;
+  max-height: min(260px, var(--adm-floating-room, 260px));
+  margin: 0;
   padding: 0;
   overflow: auto;
   border: 1px solid var(--border-strong);

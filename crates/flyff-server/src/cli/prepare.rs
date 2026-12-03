@@ -78,6 +78,17 @@ pub fn run(cli: &Cli, args: &PrepareArgs) -> ExitStatusCode {
         "data: {} files indexed in {} ms, game data loaded in {} ms",
         data_report.vfs_files, data_report.vfs_ms, data_report.load_ms
     );
+    if let Some(st) = &data_report.stamp {
+        println!(
+            "stamp: content hashes of {} files: {} hashed ({:.1} MiB), {} reused from the memo, {} unreadable ({} ms)",
+            st.files,
+            st.hashed,
+            st.bytes_hashed as f64 / 1_048_576.0,
+            st.reused,
+            st.unreadable,
+            st.ms
+        );
+    }
 
     let threads = args.threads.map_or_else(
         || std::thread::available_parallelism().map_or(1, usize::from),

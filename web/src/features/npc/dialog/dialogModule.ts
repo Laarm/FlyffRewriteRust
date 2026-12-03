@@ -252,7 +252,16 @@ export function registerDialog(fc: FeatureContext, menu: MenuFeature): DialogFea
     const st = store.getState();
     if (st.open && rec.objId === st.npcId) close();
   });
-  fc.transactional.register({ id: 'npc.dialog', reasons: 'all', close });
+  fc.transactional.register({
+    id: 'npc.dialog',
+    reasons: 'all',
+    close: (reason) => {
+      // a walking avatar runs this on every tick (`closeOnMove`): with nothing open there is no store write to notify anybody about
+      if (reason === 'Moved' && !store.getState().open && !fullUi(ctx)?.wm.get(APP_DIALOG_EX))
+        return;
+      close();
+    },
+  });
 
   // `MMI_DIALOG`: ignored within three seconds of an item drop and while a personal shop window is open
   menu.registerAction(MMI_DIALOG, ({ targetId }) => {

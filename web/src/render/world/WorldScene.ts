@@ -11,6 +11,8 @@ import { Prio } from '../../workers/priority';
 import type { RenderCamera } from '../camera';
 import type { RenderDevice } from '../device';
 import { EnvironmentTracker, toEnvLight, type EnvironmentState } from '../env/environment';
+// ---- render-env (doc 41 §8.6, task render-env)
+import { ContinentEnvironment, prepareContinents, type ContinentFrame } from '../env/continents';
 import type { EnvLight } from '../gl/materials/env';
 import type { MaterialFactory } from '../gl/materials/MaterialFactory';
 import type { TextureCache } from '../gl/textures';
@@ -67,6 +69,12 @@ export interface WorldSceneDeps {
   readonly decor?: () => DecorSink | undefined;
   /** `[0, 1)` source of the weather particles (seeded in the specs). */
   readonly rand?: () => number;
+  // ---- render-env (doc 41 §13.2, task render-env)
+  /** The EFFECTIVE shadow option (2 = blob shadows); absent = 2. The static objects cast and receive by it. */
+  readonly shadowOption?: () => 0 | 1 | 2;
+  // ---- render-tiers (task render-tiers, WP-REND-35)
+  /** Told after every trim whether the resident bytes STILL exceed `vramBudgetMb` (the referenced resources alone exceed it). */
+  readonly onVramOver?: (over: boolean) => void;
   readonly log?: (message: string) => void;
 }
 
@@ -90,11 +98,20 @@ export class WorldScene {
   readonly sky: SkySystem;
   /** The environment of the last frame (probe). */
   last: EnvironmentState | null = null;
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** The environment continents of the world: the state machine of the 2 s transitions and the weather lock. */
+  readonly continents: ContinentEnvironment;
+  private wantedSky = '';
   private disposed = false;
   private own: { x: number; z: number } | null = null;
   private lastTrim = 0;
   /** Objects freed by the residency policy so far (probe, tests). */
   trimmed = { models: 0, textures: 0 };
+  // ---- render-tiers (WP-REND-35)
+  /** The last trim could not get under the VRAM budget: referenced resources alone exceed it (`RenderStats.vramOver`). */
+  vramOver = false;
+  /** The `vramBudgetMb` the last trim used (`null` before the first): the probe `render.quality().applied.vramBudgetMb`. */
+  budgetMb: number | null = null;
 
   constructor(private readonly deps: WorldSceneDeps) {
     const d = deps.desc;
@@ -112,6 +129,7 @@ export class WorldScene {
       indoor: d.indoor,
       mpu: d.mpu,
       ...(deps.decor ? { decor: deps.decor } : {}),
+      ...(deps.shadowOption ? { shadowOption: deps.shadowOption } : {}),
       ...(deps.log ? { log: deps.log } : {}),
     });
     this.terrain = new Terrain({
@@ -155,6 +173,11 @@ export class WorldScene {
       ...(deps.fx ? { fx: deps.fx } : {}),
       ...(deps.rand ? { rand: deps.rand } : {}),
     });
+    // ---- render-env (doc 41 §8.6, task render-env)
+    this.continents = new ContinentEnvironment(
+      prepareContinents(this.env.continents(), deps.log),
+      this.sky.weather.controller,
+    );
     for (const pass of this.sky.passes) deps.passes.register(pass);
     deps.passes.register({
       name: 'terrain',
@@ -190,11 +213,16 @@ export class WorldScene {
     const d = this.deps.desc;
     // the server weather (stores `worldStore.env`) before the environment samples the state that carries it
     if (frame.weather) this.sky.weatherInput(frame.weather.season, frame.weather.effect);
+    // ---- render-env (doc 41 §8.6, task render-env): the continent of the active mover BEFORE the environment samples (the light
+    // case, the transition and the weather lock of this frame); the weather state is fed AFTER the lock
+    const active: Vec3LH = frame.activePos ?? frame.camera.lookAt;
+    const cf = this.observeContinent(active, frame);
+    this.env.setContinentLight(cf?.light ?? null);
+    this.env.setTransition(cf?.transition ?? null);
     this.env.setWeather(this.sky.weather.kind, this.sky.weather.controller.locked);
     const state = this.env.sample(frame.gameClock);
     this.last = state;
     const cam = frame.camera.pos;
-    const active: Vec3LH = frame.activePos ?? frame.camera.lookAt;
     const land = landOf(active[0], active[2], d.mpu);
     this.own = {
       x: Math.min(d.landsW - 1, Math.max(0, land.x)),
@@ -213,6 +241,7 @@ export class WorldScene {
         camera: { pos: frame.camera.pos, lookAt: frame.camera.lookAt },
         active,
         cameraWorld: this.deps.cameraRig.camera.matrixWorld.elements,
+        ...(cf?.sky ? { override: cf.sky } : {}),
       });
     }
     this.statics.update(this.deps.cameraRig);
@@ -225,17 +254,45 @@ export class WorldScene {
     return state ? toEnvLight(state) : null;
   }
 
+  // ---- render-env (doc 41 §8.6, task render-env)
+  /** Tests the active mover against the continents; `null` while the world has none or the environment cannot be computed. */
+  private observeContinent(active: Vec3LH, frame: FrameInput): ContinentFrame | null {
+    if (!this.continents.any) return null;
+    const lit = this.env.lastLit ?? this.env.worldLit(frame.gameClock);
+    if (!lit) return null;
+    const cf = this.continents.observe(active[0], active[2], lit, (p) =>
+      this.sky.textures.ready(p),
+    );
+    // the override textures stay pinned and are requested while a continent (or the one just left) wants them
+    const wanted = this.continents.wanted();
+    const key = wanted.join('|');
+    if (key !== this.wantedSky) {
+      this.wantedSky = key;
+      this.sky.textures.pin(wanted);
+    }
+    return cf;
+  }
+
+  /** The `render.env()` probe: the light case of the last frame and the continent state machine. */
+  envProbe(): Record<string, unknown> {
+    return { lightCase: this.last?.lightCase ?? null, ...this.continents.probe() };
+  }
+
   /**
    * The residency policy (Plan/41 22.3, Plan/40 9.3): zero-reference models and textures that idle for longer than
    * `GPU_IDLE_MS` are freed; when the resident GPU bytes exceed the tier budget (`vramBudgetMb`) the least recently used
-   * zero-reference ones go first until the budget holds. Referenced resources are never evicted (`stats.vramOver` is
-   * the caller's concern when they alone exceed the budget).
+   * zero-reference ones go first until the budget holds. Referenced resources are never evicted (`vramOver` /
+   * `RenderStats.vramOver` say so when they alone exceed the budget).
    */
   trim(nowMs: number): void {
-    const budget = this.deps.options().vramBudgetMb * 1024 * 1024;
+    this.budgetMb = this.deps.options().vramBudgetMb;
+    const budget = this.budgetMb * 1024 * 1024;
     const over = this.deps.accounting.totalBytes > budget;
     this.trimmed.models += this.deps.models.trim(over ? 0 : GPU_IDLE_MS, nowMs);
     this.trimmed.textures += this.deps.textures.trim(budget, GPU_IDLE_MS, nowMs);
+    // ---- render-tiers: still over after everything unreferenced went = the referenced resources alone exceed the budget
+    this.vramOver = this.deps.accounting.totalBytes > budget;
+    this.deps.onVramOver?.(this.vramOver);
   }
 
   /** Cosmetic 60 Hz steps (water frames, cloud scroll, occluder fades). */
@@ -244,6 +301,8 @@ export class WorldScene {
     this.terrain.tick(steps);
     this.statics.tick(steps, this.deps.cameraRig);
     this.sky.tick(steps);
+    // ---- render-env: the continent transition advances with the cosmetic steps
+    this.continents.tick(steps);
   }
 
   /** The render side of the loading gate (Plan/40 9.8). */

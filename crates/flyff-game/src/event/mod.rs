@@ -78,6 +78,8 @@ pub use scripts::{
 };
 // ---- secret room (doc 22 §11, task secret-room) ----
 pub use secret_room::{SecretRoomService, SrMngState, SrSideState, SrWarState};
+// ---- weather (doc 22 §17.5, task seal-weather) ----
+pub use weather::{WeatherService, WeatherStats};
 
 use crate::ctx::{GameCtx, Services};
 use crate::input::AdminOutput;
@@ -130,6 +132,10 @@ pub struct EventServices {
     pub monsters: EventMonsterTable,
     /// The four roaming Rangda monsters on their 1 Hz controller (22 §7.2): memory only (E9).
     pub rangda: RangdaService,
+    // ---- weather (WP-EVENT-22) ----
+    /// The weather effect toggle (22 §17.5): the authority flag, the 60-minute hold and the counters of the P10 job;
+    /// memory only. The effect and its title live in `Worlds.environment`. `Default` is the "starts expired" state.
+    pub weather: WeatherService,
 }
 
 impl EventServices {

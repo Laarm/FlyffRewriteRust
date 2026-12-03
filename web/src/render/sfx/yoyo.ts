@@ -8,13 +8,15 @@
 //             step 1: one path point per tick; step 2: 0.4 per tick back to the hand (done at squared distance <= 0.1);
 //             5 s at most (the six waiting ticks do not count)
 //   model     the yo-yo effect (`sfx_obj[1]` of the equipped yo-yo) with part 0's mesh replaced by the weapon's own model
-//             (`__YOYO_MODEL_FIX`); while it flies the real yo-yo on that hand is hidden
+//             (`__YOYO_MODEL_FIX`, `features.yoyo_model_fix`: `yoyoFlightModel`; off = the effect keeps its own mesh, `CreateObj.cpp:431-483`);
+//             while it flies the real yo-yo on that hand is hidden (not part of the fix)
 //
 // `YoyoFlights` owns the flights; it draws through `SfxSystem.createProjectile` / `placeProjectile` (the instance stays where the
 // flight puts it) and asks the world for the hands and the mover.
 
 import { rotationQuaternion, transformCoord } from '../d3dx';
 import type { SfxHandle } from '../fx';
+import type { GhostBelt } from './ghosts';
 import { rotationBetween } from './orient';
 import type { SfxSystem } from './SfxSystem';
 
@@ -119,6 +121,11 @@ export class YoyoFlight {
   /** `m_nFrame`. */
   frame = 0;
   done = false;
+  /**
+   * The last `tick` really moved the yo-yo and the flight goes on: not a waiting tick, not the tick the flight ends. The ghost of `CTailEffectModel` is pushed on
+   * exactly these ticks (render-trails, WP-REND-31).
+   */
+  moved = false;
 
   constructor(start: readonly number[], dest: readonly number[], mover: readonly number[]) {
     this.path = yoyoPath(start, dest, mover);
@@ -129,6 +136,7 @@ export class YoyoFlight {
    * One 60 Hz tick. `hand` is the hand the yo-yo returns to (read each tick of step 2). Returns `true` while the flight goes on.
    */
   tick(hand: readonly number[]): boolean {
+    this.moved = false;
     if (this.done) return false;
     if (this.delay > 0) {
       this.delay--; // the waiting ticks return before `m_nFrame++`
@@ -163,6 +171,7 @@ export class YoyoFlight {
       this.done = true;
       return false;
     }
+    this.moved = true;
     return true;
   }
 }
@@ -197,8 +206,20 @@ export interface YoyoWorld {
   handPos?(id: number, hand: 0 | 1, out: V3): boolean;
 }
 
+/**
+ * `features.yoyo_model_fix` (`__YOYO_MODEL_FIX`, D-024): with the fix `CreateSfxYoYo` copies the mesh of the thrower's right-hand weapon into part 0 of the
+ * flying effect (`CreateObj.cpp:379-484`, `m_strTex = pElem->m_pObject3D->m_szFileName`, only when the mover has that part); without it the effect is
+ * made as it is authored (`CreateObj.cpp:431-483`, no copy). Returns the `.o3d` the flight must show, `null` = the effect's own mesh.
+ */
+export function yoyoFlightModel(
+  fix: boolean,
+  weaponFile: string | null | undefined,
+): string | null {
+  return fix ? (weaponFile ?? null) : null;
+}
+
 export interface YoyoHooks {
-  /** The `.o3d` of the weapon in `hand` of `src` (`__YOYO_MODEL_FIX`); `null` keeps the effect's own mesh. */
+  /** The `.o3d` of the weapon in `hand` of `src` (`__YOYO_MODEL_FIX`, see `yoyoFlightModel`); `null` keeps the effect's own mesh. */
   weaponModel?(src: number, hand: 0 | 1): string | null;
   /** The real yo-yo of `hand` is hidden while its twin flies (`SetEffect(type, XE_HIDE)`). */
   hideWeapon?(src: number, hand: 0 | 1, hidden: boolean): void;
@@ -216,12 +237,25 @@ interface Live {
   readonly src: number;
   readonly hand: 0 | 1;
   readonly handle: SfxHandle;
+  /** The ghost belt of the flight (`CTailEffectModel`), made at the first tick the yo-yo moves; dies with the flight. */
+  belt: GhostBelt | null;
+}
+
+/** The ghost belts of the flights (`TailMng.addGhost` / `removeGhost`: they count in the same 32 slots as the arrow ribbons). */
+export interface YoyoGhosts {
+  add(mesh: string): GhostBelt | null;
+  remove(belt: GhostBelt): void;
 }
 
 export interface YoyoDeps {
-  readonly sfx: Pick<SfxSystem, 'createProjectile' | 'placeProjectile' | 'remove'>;
+  readonly sfx: Pick<SfxSystem, 'createProjectile' | 'placeProjectile' | 'remove'> &
+    Partial<Pick<SfxSystem, 'instanceOf'>>;
   readonly world: () => YoyoWorld;
   readonly hooks?: () => YoyoHooks;
+  // ---- render-trails (WP-REND-31)
+  readonly ghosts?: YoyoGhosts;
+  /** Called after every 60 Hz step has moved all flights: the ghost belts age (`g_TailEffectMng.Process()` runs after the objects' `Process`). */
+  readonly afterStep?: () => void;
 }
 
 export class YoyoFlights {
@@ -272,7 +306,7 @@ export class YoyoFlights {
         ...(model !== null ? { meshPath: model } : {}),
       });
       this.deps.hooks?.().hideWeapon?.(src, hand, true);
-      this.live.push({ flight, src, hand, handle });
+      this.live.push({ flight, src, hand, handle, belt: null });
       this.stats.launched++;
     }
   }
@@ -293,11 +327,15 @@ export class YoyoFlights {
           hand[1] += 1;
         }
         l.flight.tick(hand);
+        // `moved` is only set by a tick that goes on: the tick that ends the flight pushes nothing
+        if (l.flight.moved) this.pushGhost(l);
       }
+      this.deps.afterStep?.();
     }
     let w = 0;
     for (const l of this.live) {
       if (l.flight.done) {
+        this.dropBelt(l);
         this.deps.sfx.remove(l.handle);
         this.deps.hooks?.().hideWeapon?.(l.src, l.hand, false);
         this.stats.finished++;
@@ -308,6 +346,32 @@ export class YoyoFlights {
     this.live.length = w;
   }
 
+  // ---- render-trails (WP-REND-31): the ghosts
+  /** The `.o3d` the flight shows: the weapon's model of the model fix, else the effect's own part 0 (null while the effect loads or part 0 is no mesh). */
+  private ghostMesh(l: Live): string | null {
+    const inst = this.deps.sfx.instanceOf?.(l.handle);
+    const part0 = inst?.proto?.parts[0];
+    if (!inst?.model || !part0) return null;
+    return inst.model.meshPathOf(part0);
+  }
+
+  /** `m_pTail->CreateTail(&mWorld)` after the step; the belt is made at the first push and tried again while the 32 slots are full. */
+  private pushGhost(l: Live): void {
+    if (!this.deps.ghosts) return;
+    if (!l.belt) {
+      const mesh = this.ghostMesh(l);
+      if (mesh === null) return;
+      l.belt = this.deps.ghosts.add(mesh);
+      if (!l.belt) return;
+    }
+    l.belt.push(l.flight.pos);
+  }
+
+  private dropBelt(l: Live): void {
+    if (l.belt) this.deps.ghosts?.remove(l.belt);
+    l.belt = null;
+  }
+
   /** Puts the models where the flights are (once per frame). */
   update(): void {
     for (const l of this.live) this.deps.sfx.placeProjectile(l.handle, l.flight.pos, [0, 0, 0], 0);
@@ -315,6 +379,7 @@ export class YoyoFlights {
 
   clear(): void {
     for (const l of this.live) {
+      this.dropBelt(l);
       this.deps.sfx.remove(l.handle);
       this.deps.hooks?.().hideWeapon?.(l.src, l.hand, false);
     }

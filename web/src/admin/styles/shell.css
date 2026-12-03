@@ -28,6 +28,9 @@
 }
 
 /* ---- top bar ---- */
+/* The bar keeps the height of --topbar-h (the drawer starts under it). Room is given out in this order (D-043): the search box shrinks to its
+   minimum first, then the pills wrap into a second row; the brand, the "You:" selector and the identity button never shrink, and a pill is
+   never cut (white-space: nowrap, no overflow: hidden). */
 .adm-topbar {
   grid-area: top;
   display: flex;
@@ -36,6 +39,14 @@
   padding: 0 var(--s-3);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+
+.adm-topbar > * {
+  flex: none;
+}
+
+.adm-topbar > .adm-grow {
+  flex: 1 1 0;
 }
 
 .adm-brand {
@@ -65,11 +76,17 @@
   font-size: var(--fs-xl);
 }
 
+/* wants clamp(200px, 28vw, 420px) and takes the free room before the spacer does (grow 1000 : 1), but gives way down to 140 px first */
+.adm-topbar > .adm-search {
+  flex: 1000 1 140px;
+  min-width: 140px;
+  max-width: clamp(200px, 28vw, 420px);
+}
+
 .adm-search {
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  width: clamp(200px, 28vw, 420px);
   min-height: var(--control-h);
   padding: 0 var(--s-2);
   border: 1px solid var(--border-strong);
@@ -93,10 +110,14 @@
 
 .adm-pills {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-width: 0;
-  overflow: hidden;
+}
+
+.adm-topbar > .adm-pills {
+  flex: 0 1 auto;
 }
 
 .adm-pill {
@@ -375,9 +396,10 @@
   background: var(--surface-2);
 }
 
-/* narrow windows: the pills make room for the essentials */
+/* narrow windows: the pills make room for the essentials (the online count and the tick time; a pill that is not neutral, such as
+   "Maintenance: on", a degraded database, alerts or a shutdown countdown, always stays) */
 @media (max-width: 1100px) {
-  .adm-pills .adm-pill:nth-child(n + 3) {
+  .adm-pills .adm-pill--neutral:nth-child(n + 3) {
     display: none;
   }
 

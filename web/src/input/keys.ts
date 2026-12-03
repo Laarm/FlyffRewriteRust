@@ -96,6 +96,25 @@ export class KeyState {
     return false;
   }
 
+  /** `isDown` of any of `codes` (the movement keys of the keymap read this: a tap shorter than a tick still counts). */
+  anyDown(codes: readonly KeyCode[]): boolean {
+    for (const c of codes) if (this.isDown(c)) return true;
+    return false;
+  }
+
+  /** Any of `codes` has a pending edge. */
+  anyPending(codes: readonly KeyCode[]): boolean {
+    for (const c of codes) if (this.pending.has(c)) return true;
+    return false;
+  }
+
+  /** Consumes the pending edge of every code of `codes`; `true` when one was pending. */
+  consumeAny(codes: readonly KeyCode[]): boolean {
+    let any = false;
+    for (const c of codes) if (this.pending.delete(c)) any = true;
+    return any;
+  }
+
   /** `g_bKeyTable[vk] = FALSE` after acting: `true` when the key was pending. */
   consume(code: KeyCode): boolean {
     return this.pending.delete(code);

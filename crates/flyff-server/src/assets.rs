@@ -177,6 +177,9 @@ impl AssetsState {
         let mut vfs = Vfs::open_lenient(&vfs_cfg)
             .map_err(|e| AssetError::new(flyff_assets::AssetErrorKind::Io, format!("vfs: {e}")))?;
         vfs.set_cp1252_lossy(cfg.data.cp1252_lossy);
+        // WP-WEB-23: in content mode the VFS is stamped before anything is fingerprinted
+        crate::data_load::stamp_if_content(cfg, paths, &mut vfs)
+            .map_err(|e| AssetError::new(flyff_assets::AssetErrorKind::Io, e.to_string()))?;
         let vfs = Arc::new(vfs);
         let prep = start_prep(
             Arc::clone(&vfs),

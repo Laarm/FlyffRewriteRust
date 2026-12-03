@@ -16,6 +16,9 @@ import { duelOf } from '../features/pvp/duel/duelModule';
 import { DUEL_STATE_OUT } from '../features/pvp/duel/book';
 import { EntityKind } from '../game/entities';
 import { ST_STRETCHING } from '../gen/defs/skill';
+// ---- render-trails (WP-REND-33)
+import { PARTS_CAP, PARTS_FOOT, PARTS_HAND, PARTS_UPPER_BODY } from '../gen/defs/neuz';
+import { WI_WORLD_QUIZ } from '../gen/defs/world';
 import { XI_GEN_PVP_FLAG01 } from '../gen/defs/obj';
 import { validEffect } from '../game/fx/hitSpark';
 import type { SkillFxHooks } from '../render/sfx/classSpec';
@@ -43,6 +46,36 @@ export function createSkillFxHost(ctx: ClientContext): SkillFxHost {
   /** mover -> `ENEMY_*` kind of its live flag. */
   const flags = new Map<number, number>();
   const tmp: [number, number, number] = [0, 0, 0];
+
+  // ---- render-trails (WP-REND-33): `GetSetItemClient` of a player, polled every tick by the set-item auras
+  /** mover -> the four option words of the last evaluation and the level they gave (the wasm is asked only when a word changed). */
+  const setLevels = new Map<
+    number,
+    { a: number; b: number; c: number; d: number; level: number }
+  >();
+  const optionWords = new Int32Array(31);
+  const setItemLevelOf = (mover: number): number => {
+    const equip = ctx.entities.get(mover)?.visual?.equip;
+    const rules = ctx.rules as { armorSetLevel?(words: Int32Array): number } | null;
+    if (!equip || !rules?.armorSetLevel) return 0;
+    // the `option` words of the four armour parts; a missing part is 0, which cancels the set (a +0 piece too, KEEP)
+    const a = equip.get(PARTS_UPPER_BODY)?.option ?? 0;
+    const b = equip.get(PARTS_HAND)?.option ?? 0;
+    const c = equip.get(PARTS_FOOT)?.option ?? 0;
+    const d = equip.get(PARTS_CAP)?.option ?? 0;
+    const known = setLevels.get(mover);
+    if (known?.a === a && known.b === b && known.c === c && known.d === d) {
+      return known.level;
+    }
+    optionWords.fill(0);
+    optionWords[PARTS_UPPER_BODY] = a;
+    optionWords[PARTS_HAND] = b;
+    optionWords[PARTS_FOOT] = c;
+    optionWords[PARTS_CAP] = d;
+    const level = rules.armorSetLevel(optionWords);
+    setLevels.set(mover, { a, b, c, d, level });
+    return level;
+  };
 
   const hooks: SkillFxHooks = {
     stretchingSfx: () => {
@@ -88,6 +121,24 @@ export function createSkillFxHost(ctx: ClientContext): SkillFxHost {
     },
     // `GetSkillProp( SI_GEN_BURN, 1 )` of the Meteonyker: the client has the skill's data (the level rows are not mirrored separately)
     hasSkillRow: (skillId) => ctx.data?.skill(skillId) !== undefined,
+    // ---- render-trails (WP-REND-33): the set-item auras
+    setItemLevel: (mover) => setItemLevelOf(mover),
+    shoulderHidden: (mover, telescope) => {
+      const rec = ctx.entities.get(mover);
+      const v = rec?.visual;
+      // `pMover->IsMode( TRANSPARENT_MODE )` (the aura is not drawn)
+      if (((v?.mode ?? 0) & MODE_TRANSPARENT) !== 0) return true;
+      // `__QUIZ`: a disguised player in the quiz world
+      if (
+        ctx.stores.worldStore.getState().worldId === WI_WORLD_QUIZ &&
+        v?.kind === 'player' &&
+        v.disguiseMover !== null
+      ) {
+        return true;
+      }
+      // `IsActiveMover() && CWorld::m_nZoomLevel != 0`: the own character in the telescope view
+      return rec?.isSelf === true && telescope !== 0;
+    },
   };
 
   /**
@@ -157,6 +208,7 @@ export function createSkillFxHost(ctx: ClientContext): SkillFxHost {
     flagged: () => [...flags.keys()],
     reset: () => {
       flags.clear();
+      setLevels.clear();
     },
   };
 }

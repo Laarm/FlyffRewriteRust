@@ -530,8 +530,7 @@ export abstract class WndNeuz extends WndBase {
   // ---- notifications (Plan/42 §4.4) --------------------------------------------------------------------------
 
   /**
-   * Base handling of the title-bar buttons: CLOSE destroys the frame, HELP opens the help window (M8; a no-op
-   * before). Shells override and call `super.onChildNotify` for the rest.
+   * Base handling of the title-bar buttons: CLOSE destroys the frame, HELP opens the instant-help window (`wm.helpInstant`, M8). Shells override and call `super.onChildNotify` for the rest.
    */
   override onChildNotify(msg: number, id: number, src: WndBase | Shortcut | null): boolean;
   override onChildNotify(msg: number, id: number): boolean {
@@ -540,7 +539,11 @@ export abstract class WndNeuz extends WndBase {
         this.destroy();
         return true;
       }
-      if (id === WTBID_HELP) return true;
+      if (id === WTBID_HELP) {
+        // `CWndNeuz::OnChildNotify( WTBID_HELP )`: the instant-help window of the applet's help key (M8, task ui-help-gm; a no-op while nothing installed the hook)
+        this.env.wm.helpInstant?.(this.env.registry.resolve(this.appId)?.help ?? '');
+        return true;
+      }
     }
     return false;
   }

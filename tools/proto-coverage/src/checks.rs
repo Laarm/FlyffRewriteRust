@@ -722,6 +722,8 @@ pub struct Options {
     pub stub_max: u32,
     /// The markers of a scan of `web/src` (rule C9); `None` skips C9 (the C1-C8 fixtures, a tree without `web/src`).
     pub markers: Option<c9::Markers>,
+    /// The waivers of `proto/legacy/ui_send_waivers.csv` (rule C9); empty = none.
+    pub waivers: Vec<crate::csv::Waiver>,
 }
 
 /// The outcome of all checks.
@@ -759,7 +761,8 @@ pub fn run_all(model: &Model, index: &[LegacyRow], sites: &[UiSite], opts: &Opti
     findings.extend(f8);
     let c9 = match &opts.markers {
         Some(markers) => {
-            let (summary, f9) = c9::check(sites, markers, opts.stub_max);
+            let (summary, f9) =
+                c9::check_with_waivers(sites, markers, opts.stub_max, &opts.waivers);
             findings.extend(f9);
             summary
         }

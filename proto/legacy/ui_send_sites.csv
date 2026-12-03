@@ -156,7 +156,7 @@ SendMotion,MOTION:00FF0016,"WndManager.cpp:3042, WndManager.cpp:3052, WndWorld.c
 SendMoveBankItem,MOVEBANKITEM:FFFFFF46,WndItemCtrl.cpp:1238,,dropped
 SendMoveItem,MOVEITEM:00FF0006,WndItemCtrl.cpp:1244,M3,done
 SendMoveItem_Pocket,MOVE_ITEM_POCKET:70000007,"FuncTextCmd.cpp:532, WndBagEx.cpp:438, WndBagEx.cpp:503, WndField.cpp:2106, WndField.cpp:8935",M4,done
-SendMoverFocus,MOVERFOCOUS:FFFFFF2D,World.cpp:355,M8,todo
+SendMoverFocus,MOVERFOCOUS:FFFFFF2D,World.cpp:355,M8,done
 SendNPCBuff,NPC_BUFF:F000F813,WndWorld.cpp:5322,M4,done
 SendNewSmelt,SMELT_SAFETY:70007000,WndNewUpgrade.cpp:105,M4,done
 SendOpenBankWnd,OPENBANKWND:FFFFFF40,WndWorld.cpp:5722,M4,done
@@ -173,7 +173,7 @@ SendPartyMemberRequest,MEMBERREQUEST:FFFFFF17,WndWorld.cpp:11481,M5,done
 SendPartySkillUse,PARTYSKILLUSE:FFFFFF1B,"WndField.cpp:27767, WndManager.cpp:2916",M5,done
 SendPetRelease,PET_RELEASE:F000F600,WndWorld.cpp:6083,M4,done
 SendPetTamerMiracle,PET_TAMER_MIRACLE:F000F603,WndPetSys.cpp:1443,M4,done
-SendPetTamerMistake,PET_TAMER_MISTAKE:F000F602,WndField.cpp:13463,M4,todo
+SendPetTamerMistake,PET_TAMER_MISTAKE:F000F602,WndField.cpp:13463,M4,done
 SendPickupPetAwakeningCancel,PICKUP_PET_AWAKENING_CANCEL:8FFF000F,WndPetSys.cpp:95,M4,done
 SendPiercing,PIERCING:F000B025,WndField.cpp:1815,M4,done
 SendPiercingRemove,PIERCINGREMOVE:F000F809,WndField.cpp:22997,M4,done

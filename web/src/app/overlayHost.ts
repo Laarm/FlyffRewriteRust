@@ -16,9 +16,13 @@
 // Everything of the overlay chunk comes through the `OverlayChunk` seam of the render chunk (the host never imports `render/`
 // values itself: the chunk loads lazily).
 
-import { defineOptionsStore } from '../features/options';
+import { defineOptionsStore, effectiveHidePets } from '../features/options';
 import { fullUi } from '../features/common/module';
 import { siegeMarksOf } from '../features/guildmarks';
+// ---- render-env (doc 41 §19.3, task render-env)
+import type { EventStore } from '../features/events/store';
+import { GH_OP, NULL_OBJ } from '../features/events/guildHouse/slice';
+import { stunOf } from '../game/combat/stun';
 import { questOf } from '../features/quest/api';
 import { WI_WORLD_GUILDWAR } from '../gen/defs/world';
 import { RENDER_VIEW } from '../gen/sim/wire';
@@ -150,6 +154,8 @@ export function createOverlayHost(
 
   /** The textures through the UI's decode path (the window skin images and sprite atlases). */
   const source: OverlayTextureSource = {
+    // ---- render-env (doc 41 §19.6): the sprite count of a loaded atlas (`GetNumber()`), the index guard of the emoticons
+    count: (atlas) => fullUi(ctx)?.atlases.info(atlas)?.sprites.length,
     sprite: async (atlas, index) => {
       const ui = fullUi(ctx);
       return ui ? await ui.atlases.sprite(atlas, index) : undefined;
@@ -186,7 +192,8 @@ export function createOverlayHost(
         nameSelf: o.nameSelf,
         nameOthers: o.nameOthers,
         nameMonsters: o.nameMonsters,
-        hidePets: o.hidePets,
+        // ---- options (task ui-options): with `features.hide_pets` off the option is treated as off (45 §27.2)
+        hidePets: effectiveHidePets(ctx),
         guildColor: ctx.features.features.guild_color,
       },
       colors,
@@ -299,6 +306,9 @@ export function createOverlayHost(
             return renderer?.drawnQuestMarks ?? [];
           },
           attached: () => layer !== null,
+          // ---- render-tiers (WP-REND-35): the backing-store scale of the layer (backing pixels per CSS pixel) and the cap in force
+          scale: () => layer?.scale ?? null,
+          dprCap: () => layer?.dprCap ?? null,
         });
       }
     },
@@ -308,6 +318,8 @@ export function createOverlayHost(
       const w = canvas.clientWidth > 0 ? canvas.clientWidth : (win?.innerWidth ?? 0);
       const h = canvas.clientHeight > 0 ? canvas.clientHeight : (win?.innerHeight ?? 0);
       if (w <= 0 || h <= 0) return;
+      // ---- render-tiers (WP-REND-35): the backing store follows the live `dprCap` of the renderer
+      layer.setDprCap(r.options.dprCap);
       layer.resize(w, h, win?.devicePixelRatio ?? 1);
       // the colour ramp of the options (gamma, bright, contrast) as the world pass applies it
       const opts = r.options;
@@ -336,6 +348,8 @@ export function createOverlayHost(
             // the quest emoticon of an NPC; nothing at all while the quest data is empty (PL-148: `emoticonOf` answers -1 then too)
             ...questFacts(rec),
             ...structureFacts(rec),
+            // ---- render-env (doc 41 §19.3): `CHS_STUN` from the SetStun table, asked with the clock that stamped it
+            stun: stunOf(ctx).isStunned(rec.objId, ctx.now()),
           },
           camera.pos,
         );
@@ -359,6 +373,15 @@ export function createOverlayHost(
         view?.valid === true &&
         self !== undefined &&
         (view.flagsOf(self.objId) & RENDER_VIEW.moverFlags.FLY) !== 0;
+      // ---- render-env (doc 41 §19, WP-REND-34 steps 4 and 5): the selected guild-house furniture (red while the mode is RESET) and the distance label of
+      // the 3-D destination arrow of this frame
+      const gh = (
+        ctx.stores.registry.get('events') as unknown as EventStore | undefined
+      )?.getState().guildHouse;
+      const furniture =
+        gh && gh.selectedObjId !== null && gh.selectedObjId !== NULL_OBJ
+          ? { id: gh.selectedObjId, red: gh.mode === GH_OP.Reset }
+          : null;
       last = renderer.draw({
         subjects,
         projector: chunk.projectorOfCamera(r.cameraRig, w, h),
@@ -368,6 +391,8 @@ export function createOverlayHost(
         gauges: r.gaugeState,
         boundsOf: (id) => r.projectBounds(id),
         flying,
+        questArrow: r.questArrowLabel(),
+        furniture,
         // the off-screen focus arrow of a flying player points at the focus: its position from the render view
         positionOf: (id) => {
           if (view?.valid !== true || !view.posOf(id, scratchPos)) return null;

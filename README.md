@@ -20,7 +20,7 @@ Screenshots of the project with V15 assets loaded.
 
 ## Progress and remaining work
 
-Status based on the source code as of **November 9, 2026**. A checked item under “Implemented” means the system's code is present; it does not guarantee complete in-game validation or full parity with Flyff V15. This checklist summarizes the repository's current state and does not replace the historical design documents.
+Status based on the source code as of **December 3, 2026**. A checked item under “Implemented” means the system's code is present; it does not guarantee complete in-game validation or full parity with Flyff V15. This checklist summarizes the repository's current state and does not replace the historical design documents.
 
 ### Implemented in the source code
 
@@ -37,12 +37,22 @@ Status based on the source code as of **November 9, 2026**. A checked item under
 - [x] Administration console, player management, and audit log, subject to the limitations below.
 - [x] Tools for development, code generation, web builds, and Linux distribution packaging.
 
+### Integrated improvements
+
+- [x] Preserve the recent GitHub fixes: Windows server/development support, NPC structure names resolved at draw time, and quest data loaded after reconnecting or reloading on an ungated server.
+- [x] Combine the video/game options and sliders with the complete options system: Advanced tab, secondary windows, key bindings, fullscreen controls, and saved settings applied at startup and live.
+- [x] Add maintenance mode control through the administration interface and the `/maintenance` command.
+- [x] Implement the CLI `grant` command, using the same validation and delivery queue as the administration interface.
+- [x] Connect ten content administration panels: events, Lord, taxes, Secret Room, guild siege, GC 1:1, Rainbow Race, quizzes, instances, and housing, with actions subject to each system's capabilities and permissions.
+- [x] Implement 14 previously deferred GM command handlers, including player inspection, chat monitoring, broadcasts, weather, music/sounds, and maintenance. Snow commands intentionally remain accepted no-ops, matching the supported V15 behavior.
+- [x] Add help/notice windows, GM tools, model previews, font controls, and server synchronization of window layouts.
+- [x] Add weapon trails, enchantment effects, set-item auras, shadow maps, environment updates, and the navigator's 3D destination arrow.
+- [x] Add audio crossfades, render quality recommendations, performance metrics, content-based asset fingerprints, and reproducible release archive tooling.
+
 ### Features to complete or decide on
 
-- [ ] Implement the `replay` command, the CLI `grant` command, and the remaining unavailable exports; the `gamedata-json` export already exists.
-- [ ] Enable maintenance mode control through the administration interface.
-- [ ] Complete the nine content administration panels: events, Lord, taxes, Secret Room, sieges, Rainbow Race, quizzes, instances, and housing. Their routes still return “feature unavailable,” even when the corresponding game system exists.
-- [ ] Address the 15 GM commands marked as deferred, including weather, music/sounds, player lists, and maintenance, or document their permanent exclusion.
+- [ ] Implement the `replay` command and the remaining unavailable exports; the `gamedata-json` export already exists.
+- [ ] Resolve the remaining deferred GM command, `ctd`, or document its permanent exclusion.
 - [ ] Complete the currently deferred guild/party boss quest helpers, including Wormon.
 - [ ] Review and complete quest content using the separately supplied V15 assets. The repository's small synthetic quest set is not a complete V15 campaign.
 - [ ] Implement native TLS if that option is retained; HTTPS currently requires TLS termination through a reverse proxy.
@@ -53,16 +63,18 @@ These items can be checked in the [CLI](crates/flyff-server/src/cli.rs), [grant 
 
 ### Validation before a stable release
 
-These items remain unchecked until a complete, reproducible acceptance process has been documented.
+Build checks are separate from gameplay and deployment acceptance.
 
-- [ ] Build and verify the entire pipeline: WASM module, web bundle, and Linux distribution with the embedded client.
+- [x] Build the native server with the embedded web client on macOS (`cargo build --locked -p flyff-server --features embed-web`).
+- [x] Build the optimized WASM module and production web bundle with `cargo xtask build-web`, including the API snapshot and distribution-shape checks.
+- [ ] Build and verify the Linux distribution with the embedded client.
 - [ ] Verify a fresh installation using an external V15 `Resource/` directory and a generic configuration.
 - [ ] Validate complete gameplay flows: character creation, combat, progression, inventory, trading, quests, and reconnection.
 - [ ] Verify backups, restores, and migrations with representative data.
 - [ ] Assess long-running stability, multiplayer performance, and browser compatibility.
 - [ ] Compare behavior and rendering with the V15 game to identify and fix discrepancies.
 
-Checks already performed while preparing the repository cover Rust compilation checks, formatting, TypeScript, and targeted linting. The TypeScript check used WASM API declarations without rebuilding the module, so it does not complete validation of the entire pipeline.
+The December integration passed Rust workspace checks (`--all-targets`) on macOS, Rust formatting, TypeScript checks against the rebuilt WASM API, the full web lint, and the production web build. A separate temporary validation workspace also passed 196 checks covering options, sliders, render settings, and quality recommendations; those test files and dependencies are not included in this repository. A complete V15 gameplay session and the Linux release package still need acceptance testing.
 
 ### Public repository preparation
 
@@ -147,6 +159,8 @@ Starting the server alone does not build the web client. To serve an existing cl
 ### Configuration and administration
 
 The server uses `flyff.toml` in its runtime directory. An annotated template is available at [`crates/flyff-server/assets/flyff.toml.example`](crates/flyff-server/assets/flyff.toml.example).
+
+The [administration guide](docs/admin-console.md) is also available through the console's help buttons.
 
 ```bash
 cargo run --locked -p flyff-server -- --help

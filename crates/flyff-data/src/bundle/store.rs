@@ -36,15 +36,25 @@ pub fn fingerprint(game_fingerprint: u128, tree: u64) -> String {
 }
 
 /// `xxh3_64` over `(path, size, mtime)` of every file of the VFS: the part of the fingerprint that tracks which
-/// files exist (14 §10.1 `null` rule).
+/// files exist (14 §10.1 `null` rule). A content-stamped entry (`assets.fingerprint_mode = "content"`,
+/// WP-WEB-23, `Vfs::stamp_content`) contributes `(path, 0xff, content hash)` instead, so a copy of the tree with
+/// other mtimes gives the same digest; an unstamped entry keeps the stat bytes exactly as before.
 #[cfg(feature = "load")]
 pub fn vfs_tree_digest(vfs: &flyff_vfs::Vfs) -> u64 {
     use std::hash::Hasher;
     let mut h = xxhash_rust::xxh3::Xxh3::new();
     for e in vfs.iter() {
         h.write(e.path.as_str().as_bytes());
-        h.write(&e.size.to_le_bytes());
-        h.write(&e.mtime_ns.to_le_bytes());
+        match e.content {
+            Some(hash) => {
+                h.write(&[0xff]);
+                h.write(&hash.to_le_bytes());
+            }
+            None => {
+                h.write(&e.size.to_le_bytes());
+                h.write(&e.mtime_ns.to_le_bytes());
+            }
+        }
     }
     h.finish()
 }

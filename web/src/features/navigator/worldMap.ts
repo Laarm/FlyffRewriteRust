@@ -60,10 +60,13 @@ export function mapButtons(viewW: number, viewH: number, count = BUTTON_COUNT): 
   return out;
 }
 
-/** The frame of `texMapButton.inc` of button `i`: `3 i`, `+ 1` under the pointer (not for the selected one), `+ 2` for the shown map. */
-export function buttonFrame(i: number, shown: number, hover: boolean): number {
+/**
+ * The frame of `texMapButton.inc` of button `i`: `3 i`, `+ 1` under the pointer (not for the selected one), `+ 2` for the shown map. The ninth button (the
+ * monster info) shows its third frame while the info is on (FIX, WP-CFEAT-48: the original never shows it selected, so the state would be invisible).
+ */
+export function buttonFrame(i: number, shown: number, hover: boolean, monsterInfo = false): number {
   const base = 3 * i;
-  if (i === shown) return base + 2;
+  if (i === shown || (i === BUTTON_COUNT - 1 && monsterInfo)) return base + 2;
   return hover ? base + 1 : base;
 }
 

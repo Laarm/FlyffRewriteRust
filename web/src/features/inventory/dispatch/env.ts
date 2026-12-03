@@ -32,6 +32,9 @@ export interface DispatchSenders {
   usePetFeed(feedObjId: number): void;
   /** `SendCreateMonster(MAKELONG(ITYPE_ITEM, objId), pos)`. */
   createMonster(objId: number, pos: readonly [number, number, number]): void;
+  // ---- closure (task ui-closure, WP-UI-68, WP-CFEAT-50)
+  /** `SendPetTamerMistake(objId)`: the confirmed Mistake scroll (`WndField.cpp:13463`), the scroll's object id. */
+  petTamerMistake(objId: number): void;
 }
 
 /** The facts about the own mover the dispatch asks. */

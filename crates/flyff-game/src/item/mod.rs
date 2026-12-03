@@ -14,6 +14,7 @@
 //! | [`loot`] | loot rights, pickup, the multiple item picker, the pet-loot API | ITEM-07 |
 //! | [`tick`] | the per-tick job: due casts, deferred serials | ITEM-05 |
 //! | [`pets`] | system pets, feeding, the food mill, tamer items, egg transform | ITEM-16, ITEM-17 |
+//! | [`seal`] | the refusal of character sealing (`SealChar*`, PL-144) | ITEM-27 |
 //!
 //! The equipment rule engine is `stats::equip` (doc 16, WP-MOVER-11); the pure rules are in `flyff-rules`
 //! (`item`, `equip_rules`).
@@ -36,6 +37,8 @@ pub mod ops;
 pub mod pets;
 pub mod piercing;
 pub mod pockets;
+
+pub mod seal;
 
 pub mod summon;
 

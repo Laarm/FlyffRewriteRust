@@ -1,5 +1,5 @@
-// Debug surface (Plan/40 section 13.2): the `window.__flyffDebug` probe. `PerfOverlay.tsx` (`?debug=perf`)
-// follows with WP-CLIENT-32.
+// Debug surface (Plan/40 section 13.2): the `window.__flyffDebug` probe. `PerfOverlay.tsx` (`?debug=perf`, WP-CLIENT-32) is
+// loaded by `app/Root.tsx` behind a dynamic import and is not re-exported here.
 export {
   createProbe,
   e2eEnabled,
@@ -7,12 +7,18 @@ export {
   type FlyffDebugProbe,
   type ProbeAssets,
   type ProbeBuild,
+  type ProbeDecodeWorkers,
   type ProbeEntity,
   type ProbeEntityKind,
   type ProbeLoop,
   type ProbeLoopData,
+  type ProbeLoopPerf,
+  type ProbeLoopSection,
   type ProbeNet,
+  type ProbeNetData,
+  type ProbeNetInbound,
   type ProbeOptions,
+  type ProbePerf,
   type ProbeRecoveryEntry,
   type ProbeSelf,
   type ProbeSession,

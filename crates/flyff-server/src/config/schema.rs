@@ -258,7 +258,7 @@ ops_tables! {
         failed_logins_window_min: u32 = 10; "10"; Int(1, 1440); Yes; "Window of the failed staff login alert in minutes."; "25";
     }
     "web" WebConfig {
-        public_assets: bool = true; "true"; Any; No; "Serve /res and /gen without login (D6, PD-09). Keep the server on a private network: the assets are proprietary."; "24";
+        public_assets: bool = true; "true"; Any; No; "Serve /res and /gen without login (D6, PD-09). Keep the server on a private network: the assets are proprietary. false: the assets need a login, 24 §13; the owner on the host itself passes (`admin.owner_loopback`)."; "24";
         page_title: String = "[VS22] V15".to_owned(); "\"[VS22] V15\""; Len(1, 64); No; "HTML title of the client (NEUZ_TITLE)."; "24";
         register_url: String = String::new(); "\"\""; Note("empty or URL"); No; "Optional registration link on the login screen."; "24";
         asset_cookie_ttl_s: u32 = 43_200; "43200"; Int(60, 604_800); No; "Sliding validity of the asset cookie."; "24";
@@ -278,7 +278,7 @@ ops_tables! {
         gzip_raw: String = "all".to_owned(); "\"all\""; Choice(&["all", "lazy", "off"]); No; "Pre-compressed gzip variants of raw files."; "24";
         disk_budget_mb: u32 = 4096; "4096"; Int(100, 100_000); No; "Budget of cache/ in MB (reported by `flyff check`); optional assets are refused above it."; "24";
         interactive_timeout_s: u32 = 30; "30"; Int(1, 600); No; "Seconds a /gen request waits for a build before 503."; "24";
-        fingerprint_mode: String = "stat".to_owned(); "\"stat\""; Choice(&["stat", "content"]); No; "Fingerprint inputs: file stats or content."; "24";
+        fingerprint_mode: String = "stat".to_owned(); "\"stat\""; Choice(&["stat", "content"]); No; "Fingerprint inputs: file stats or content. content: hashes of the file bytes, a prepared cache is portable."; "24";
         packs: String = "off".to_owned(); "\"off\""; Choice(&["on", "off"]); No; "Per-land and per-skeleton pack endpoints (M8)."; "24";
         pack_shared_min_lands: u32 = 8; "8"; Int(1, 1000); No; "Shared-pack threshold in lands."; "24";
     }

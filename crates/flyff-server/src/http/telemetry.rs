@@ -320,6 +320,11 @@ impl HttpTelemetry {
 
     /// Appends the series in the Prometheus text exposition format.
     pub fn render_prometheus(&self, out: &mut String) {
+        // ---- metrics catalogue (doc 10 §12.2, WP-OPS-18): every family carries a HELP line (Plan/24 §8.10)
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_requests_total HTTP requests answered, by route family and status code (status other: a code without its own counter); a series appears with its first request."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_requests_total counter");
         for f in Family::ALL {
             for (slot, status) in STATUSES.iter().enumerate() {
@@ -349,6 +354,10 @@ impl HttpTelemetry {
                 );
             }
         }
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_bytes_sent_total Response body bytes sent, by route family and content encoding; a series appears with its first byte."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_bytes_sent_total counter");
         for f in Family::ALL {
             for (i, enc) in ["identity", "gzip"].iter().enumerate() {
@@ -366,6 +375,10 @@ impl HttpTelemetry {
                 }
             }
         }
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_ratelimited_total Requests refused with 429 by a rate limiter, by class (static, gen_wait, api)."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_ratelimited_total counter");
         for c in [RateClass::Static, RateClass::GenWait, RateClass::Api] {
             let _ = writeln!(
@@ -375,6 +388,10 @@ impl HttpTelemetry {
                 self.rate_limited_of(c)
             );
         }
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_conn_rejected_total Connections or requests refused before routing, by reason (per_ip, total, ip_block)."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_conn_rejected_total counter");
         for r in [
             RejectReason::PerIp,
@@ -389,6 +406,10 @@ impl HttpTelemetry {
             );
         }
         let snap = self.gen_wait.snapshot();
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_gen_wait_seconds Time a /gen request waited for its derived artifact (cache misses only)."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_gen_wait_seconds histogram");
         let mut acc = 0u64;
         for (i, count) in snap.buckets.iter().enumerate() {
@@ -415,8 +436,16 @@ impl HttpTelemetry {
             snap.sum_ns as f64 / 1e9
         );
         let _ = writeln!(out, "flyff_http_gen_wait_seconds_count {}", snap.count);
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_panics_total Handler panics caught by the HTTP stack (the game thread is unaffected)."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_panics_total counter");
         let _ = writeln!(out, "flyff_http_panics_total {}", self.panics());
+        let _ = writeln!(
+            out,
+            "# HELP flyff_http_connections Open HTTP connections now."
+        );
         let _ = writeln!(out, "# TYPE flyff_http_connections gauge");
         let _ = writeln!(out, "flyff_http_connections {}", self.connections());
     }

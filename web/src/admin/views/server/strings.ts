@@ -72,8 +72,17 @@ export const T = {
     maintenance: 'Maintenance mode',
     maintenanceOn: 'on',
     maintenanceOff: 'off',
-    maintenanceNeeds:
-      'Switching the maintenance mode needs WP-AUTH-18; the state below comes from auth.maintenance.',
+    maintenanceHint:
+      'While the mode is on, only accounts of authority L or higher and the allowed addresses can log in or register; players who are online stay. A switch here is not written to flyff.toml: after a restart auth.maintenance applies.',
+    maintenanceTurnOn: 'Turn on',
+    maintenanceTurnOff: 'Turn off',
+    maintenanceOnTitle: 'Turn the maintenance mode on',
+    maintenanceOffTitle: 'Turn the maintenance mode off',
+    maintenanceOnHint:
+      'New logins and registrations are refused with the maintenance notice (except authority L or higher and the allowed addresses). Players who are online are not kicked.',
+    maintenanceOffHint: 'Logins and registrations are accepted again.',
+    maintenanceIsOn: 'Maintenance mode is on.',
+    maintenanceIsOff: 'Maintenance mode is off.',
     shutdown: 'Shutdown',
     shutdownHint:
       'Starts a countdown with notices to the players, then everyone is logged out and the server stops.',

@@ -1,5 +1,10 @@
 // `web/src/features/hud`: the HUD messages of the world view (WP-CFEAT-07): centre client messages and captions.
-export { Captions, CAPTION_HOLD_MS } from './captions';
+export {
+  Captions,
+  CAPTION_COLOR_DEFAULT,
+  CAPTION_HOLD_MS,
+  CAPTION_TINT_ANNOUNCE,
+} from './captions';
 export type { Caption } from './captions';
 export { CentreMessages, CENTRE_FADE_STEP, CENTRE_HOLD_MS, CENTRE_MAX_LINES } from './centre';
 export type { CentreLine } from './centre';

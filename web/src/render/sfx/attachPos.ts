@@ -7,8 +7,10 @@
 //   event `i`   the point `events[i]`
 //   world       `p' = M p` with the mover's 3x4 world matrix; the result is mapped back to LEFT-HANDED game space (`z` negated)
 
+import type { Matrix4 } from 'three';
 import { RENDER_VIEW } from '../../gen/sim/wire';
-import { ATTACH_AT } from '../movers/attachments';
+import { ATTACH_AT, type AttachPoint } from '../movers/attachments';
+import { rows3ToMatrix4 } from '../space';
 
 const MV = RENDER_VIEW.mover;
 const STRIDE = RENDER_VIEW.MOVER_STRIDE;
@@ -105,4 +107,49 @@ export function moverScale(view: AttachView, id: number): number | undefined {
   if (i < 0 || !m) return undefined;
   const w = i * STRIDE + MV.world;
   return Math.hypot(m[w] ?? 0, m[w + 4] ?? 0, m[w + 8] ?? 0);
+}
+
+// ---- render-trails (task render-trails, WP-REND-31/-32/-33)
+
+/** The mover's world matrix of the frame (three.js column-vector matrix from the 3x4 rows of the view); `false` for an unknown mover. */
+export function moverWorldMatrix(view: AttachView, id: number, out: Matrix4): boolean {
+  const i = view.indexOf?.(id) ?? -1;
+  const m = view.movers;
+  if (i < 0 || !m) return false;
+  rows3ToMatrix4(m, i * STRIDE + MV.world, out);
+  return true;
+}
+
+/** The 12 row-major floats of the mover's world matrix (three.js space) into `out`; `false` for an unknown mover. */
+export function moverWorldRows(view: AttachView, id: number, out: number[]): boolean {
+  const i = view.indexOf?.(id) ?? -1;
+  const m = view.movers;
+  if (i < 0 || !m) return false;
+  const w = i * STRIDE + MV.world;
+  for (let k = 0; k < 12; k++) out[k] = m[w + k] ?? 0;
+  return true;
+}
+
+/** The `MOVER_FLAGS` word of a mover in the view (0 for an unknown one). */
+export function moverFlagsOf(view: AttachView, id: number): number {
+  const i = view.indexOf?.(id) ?? -1;
+  const u = view.moversU32;
+  return i < 0 || !u ? 0 : (u[i * STRIDE + MV.flags] ?? 0);
+}
+
+/**
+ * The attachment matrix of a mount (`local . bone[parent]`, model space of the mover, three.js column-vector matrix) from the record of the view: `m1` of
+ * `CreateParticle` / `RenderItemElec_Adv`. `false` without an attachment record.
+ */
+export function attachMatrixRows(
+  view: AttachView,
+  id: number,
+  mount: AttachPoint,
+  out: Matrix4,
+): boolean {
+  const { attach } = attachBase(view, id);
+  const a = view.attach;
+  if (attach < 0 || !a) return false;
+  rows3ToMatrix4(a, attach + ATTACH_AT[mount], out);
+  return true;
 }

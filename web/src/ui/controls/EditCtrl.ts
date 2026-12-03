@@ -111,6 +111,18 @@ export class EditCtrl extends Control<EditState> {
     this.#el?.select();
   }
 
+  // ---- help, notice, GM windows (task ui-help-gm, WP-UI-67): the font editor's accessors
+  /** The selection of the native field (`{ 0, 0 }` without an element). The DOM selection of an `<input>` survives its blur, so it is still there when the editor's check box is clicked. */
+  selection(): { start: number; end: number } {
+    const el = this.#el;
+    if (!el) return { start: 0, end: 0 };
+    return { start: el.selectionStart ?? 0, end: el.selectionEnd ?? 0 };
+  }
+  /** `setSelectionRange` of the native field (nothing without an element). */
+  setSelection(start: number, end: number): void {
+    this.#el?.setSelectionRange(start, end);
+  }
+
   /** The edit keeps every key but Esc and F1-F9 (the typing rule of Plan/42 §5.6). */
   consumesKey(code: string): boolean {
     return !escapesEdit(code);
@@ -175,6 +187,19 @@ export class EditCtrl extends Control<EditState> {
       return true;
     }
     return false;
+  }
+
+  /**
+   * `contextmenu` of the native field (`CWndText::OnRButtonUp` opens the one-item "Letter Edit" menu while the player has the Font Edit buff, `WndControl.cpp:3114-3150`): only for a writable edit and
+   * only while `wm.fontEditMenu` says so, the browser menu is cancelled (the document guard leaves editable targets to the browser, so this is the only cancel) and the game menu opens at the pointer; every
+   * other right click keeps the browser's own menu (copy and paste).
+   */
+  domContextMenu(e: { preventDefault(): void }): void {
+    if ((this.style & (EBS_READONLY | EBS_PASSWORD | EBS_NUMBER)) !== 0) return;
+    const hook = this.env.wm.fontEditMenu;
+    if (!hook?.available(this)) return;
+    e.preventDefault();
+    hook.show(this);
   }
 
   /** The style bits the element depends on (read by the view). */

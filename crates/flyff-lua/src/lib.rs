@@ -524,6 +524,15 @@ impl LuaHost {
         body(self)
     }
 
+    /// Bytes in use by the Lua state of family `f` (0 for a `Missing` family); the five families and the NPC
+    /// state add up to [`LuaHost::memory_used`] (`flyff_lua_memory_bytes{state}`, Plan/20 §3.10).
+    pub fn family_memory_used(&self, f: ScriptFamily) -> u64 {
+        self.families
+            .get(&f)
+            .and_then(|s| s.sandbox.as_ref())
+            .map_or(0, |sb| sb.memory_used() as u64)
+    }
+
     /// Bytes in use by all families and the NPC state.
     pub fn memory_used(&self) -> u64 {
         self.families

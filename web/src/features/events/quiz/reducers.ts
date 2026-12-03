@@ -9,11 +9,18 @@
 
 import { TID_ADMIN_ANNOUNCE } from '../../../gen/defs/text';
 import { formatTemplate } from '../../common/text';
+import { CAPTION_TINT_ANNOUNCE } from '../../hud/captions';
 import { QUIZ_STATE, type QuizSlice, type QuizType } from './state';
 
 export type QuizEffect =
   /** A caption; `small` is the `m_pFontAPICaption` one, else the `m_pFontAPITitle` one. */
-  | { readonly kind: 'caption'; readonly text: string; readonly small: boolean }
+  | {
+      readonly kind: 'caption';
+      readonly text: string;
+      readonly small: boolean;
+      /** `dwColor` of `AddCaption` (ARGB); absent = the default caption colour. */
+      readonly color?: number;
+    }
   /** `g_Caption1.RemoveAll()`. */
   | { readonly kind: 'clearCaptions' }
   /** Opens (replacing) the OX (type 1) or the 4C (type 2) question window. */
@@ -82,7 +89,7 @@ export interface NoticeEnv {
 
 /**
  * `OnQuizSystemMessage`: the text (with the channel name and the minutes when the message carries a channel), the system chat line `TID_ADMIN_ANNOUNCE( text )` and a big caption when `all` is set or the player is
- * not in the quiz world (the pale-yellow tint of the original is not in `HudState.caption`: default colour, NOTES).
+ * not in the quiz world, in the pale-yellow tint of the original (`CAPTION_TINT_ANNOUNCE`).
  */
 export function quizNoticeEffects(
   m: { textId: number; all: boolean; channel: number; time: number },
@@ -97,7 +104,10 @@ export function quizNoticeEffects(
   const effects: QuizEffect[] = [
     { kind: 'announce', text: line, color: env.color(TID_ADMIN_ANNOUNCE) },
   ];
-  if (m.all || !env.inQuizWorld) effects.push({ kind: 'caption', text: line, small: false });
+  // `DPClient.cpp:18937, 18945`: the pale-yellow tint of the announcements
+  if (m.all || !env.inQuizWorld) {
+    effects.push({ kind: 'caption', text: line, small: false, color: CAPTION_TINT_ANNOUNCE });
+  }
   return effects;
 }
 
